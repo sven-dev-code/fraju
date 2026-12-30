@@ -41,6 +41,7 @@
       <button id="nochmal" class="knopf voll" hidden>Erneut versuchen</button>
     </div>
     <button id="angebot" class="knopf voll" hidden></button>
+    <button id="filter-karte" class="knopf filter"></button>
     <div id="fadenkreuz" hidden aria-hidden="true"></div>
   </div>
   <footer id="aktionen">
@@ -79,6 +80,7 @@
     <div class="bild"><img id="d-bild" alt=""><svg id="d-routen" aria-hidden="true"></svg></div>
     <div id="routen-kopf"><h3>Routen</h3><button class="knopf rand" id="r-alle" hidden>Alle anzeigen</button></div>
     <p id="r-leer">Noch keine Route eingezeichnet.</p>
+    <p id="r-filter" class="klein" hidden></p>
     <div id="r-kopfzeile" hidden><span>Name</span><span>Schwierigkeit</span></div>
     <ul id="r-liste"></ul>
     <button class="knopf voll" id="r-neu">Route hinzufügen</button>
@@ -118,6 +120,7 @@
   <header><button class="knopf hell zurueck">Zurück</button><h2>Felsen</h2></header>
   <div class="inhalt">
     <p id="leer" hidden>Noch keine Felsen gespeichert. Nimm auf der Karte ein Foto auf oder lade eines hoch.</p>
+    <div id="l-filter"><button class="knopf filter rand" id="filter-liste"></button><p id="l-treffer" class="klein" role="status"></p></div>
     <ul id="eintraege" class="eintraege"></ul>
   </div>
 </section>
@@ -194,6 +197,12 @@
   </div>
 </section>
 
+<dialog id="filter" aria-labelledby="fi-titel"><h2 id="fi-titel">Nach Schwierigkeit filtern</h2>
+  <form method="dialog" class="stapel">
+    <div class="reihe"><label>Von<select id="fi-von"><option value="">egal</option></select></label><label>Bis<select id="fi-bis"><option value="">egal</option></select></label></div>
+    <p class="klein">Felsen ohne passende Route und Routen außerhalb des Bereichs werden ausgegraut. Routen ohne Grad passen nie.</p>
+    <div class="reihe"><button class="knopf rand" value="aus">Filter aufheben</button><button class="knopf voll" value="ok">Anwenden</button></div>
+  </form></dialog>
 <dialog id="auswahl"><h2>Mehrere Felsen hier</h2><ul class="eintraege"></ul><form method="dialog"><button class="knopf rand">Schließen</button></form></dialog>
 <dialog id="karte-weg"><h2>Karte löschen?</h2><p id="kw-text"></p><form method="dialog" class="reihe"><button class="knopf rand" value="nein">Behalten</button><button class="knopf gefahr-voll" value="ja">Löschen</button></form></dialog>
 <dialog id="sicher"><h2 id="s-titel"></h2><p id="s-text"></p><form method="dialog" class="reihe"><button class="knopf rand" value="nein">Behalten</button><button class="knopf gefahr-voll" value="ja">Löschen</button></form></dialog>

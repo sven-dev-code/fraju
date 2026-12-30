@@ -19,12 +19,12 @@ function pfad(p) {
   return d;
 }
 
-// Zeichnet Routen in ein SVG, das genau über dem Bild liegt. liste: [{ route, nr }], nr ab 0
+// Zeichnet Routen in ein SVG, das genau über dem Bild liegt. liste: [{ route, nr, aus }], nr ab 0, aus = ausgegraut und hinter den anderen
 export function zeichne(svg, bild, liste) {
   const B = bild.naturalWidth || 1, H = bild.naturalHeight || 1, m = Math.max(B, H) / 100;
   svg.setAttribute('viewBox', `0 0 ${B} ${H}`);
-  svg.replaceChildren(...liste.map(({ route, nr }) => {
-    const g = el('g', { fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }), c = farbe(nr);
+  svg.replaceChildren(...[...liste].sort((a, b) => !!b.aus - !!a.aus).map(({ route, nr, aus }) => {
+    const g = el('g', { ...(aus && { opacity: .5 }), fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }), c = aus ? '#b9bfbb' : farbe(nr);
     const zuege = route.zuege.map(z => z.map(([x, y]) => [x * B, y * H]));
     for (const [s, w] of [['#000000b0', 1.5], [c, .8]])
       for (const z of zuege) if (z.length > 1) g.append(el('path', { d: pfad(z), stroke: s, 'stroke-width': w * m }));

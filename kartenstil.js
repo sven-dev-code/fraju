@@ -47,7 +47,7 @@ export const stil = {
     ...genau.filter(l => GROB.includes(l.id)).map(l => ({ ...l, id: 'grob-' + l.id, source: 'uebersicht', minzoom: 0 })),
     { id: 'abdeckung', type: 'fill', source: 'abdeckung', minzoom: 11, paint: { 'fill-color': '#f3f4ee', 'fill-antialias': false } },
     ...genau,
-    { id: 'meine-punkte', type: 'circle', source: 'meine', paint: { 'circle-radius': zoom(8, 6, 15, 10), 'circle-color': ['case', ['get', 'fremd'], '#1767c2', '#d3125b'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 } },
-    { id: 'meine-namen', type: 'symbol', source: 'meine', minzoom: 11, layout: { ...text(13), 'text-font': FB, 'text-anchor': 'bottom', 'text-offset': [0, -1], 'text-optional': true }, paint: { ...halo('#a30a43', 2), 'text-color': ['case', ['get', 'fremd'], '#0d478a', '#a30a43'] } },
+    { id: 'meine-punkte', type: 'circle', source: 'meine', layout: { 'circle-sort-key': ['case', ['get', 'aus'], 0, 1] }, paint: { 'circle-radius': zoom(8, 6, 15, 10), 'circle-opacity': ['case', ['get', 'aus'], .65, 1], 'circle-stroke-opacity': ['case', ['get', 'aus'], .65, 1], 'circle-color': ['case', ['get', 'aus'], '#87908b', ['get', 'fremd'], '#1767c2', '#d3125b'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 } },
+    { id: 'meine-namen', type: 'symbol', source: 'meine', minzoom: 11, layout: { ...text(13), 'text-font': FB, 'text-anchor': 'bottom', 'text-offset': [0, -1], 'text-optional': true, 'symbol-sort-key': ['case', ['get', 'aus'], 1, 0] }, paint: { ...halo('#a30a43', 2), 'text-color': ['case', ['get', 'aus'], '#7b847f', ['get', 'fremd'], '#0d478a', '#a30a43'] } },
   ],
 };

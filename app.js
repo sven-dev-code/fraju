@@ -32,13 +32,50 @@ function zeigeBild(img, blob) {
   if (adressen.has(img)) URL.revokeObjectURL(adressen.get(img));
   const u = URL.createObjectURL(blob); adressen.set(img, u); img.src = u; return u;
 }
-function fuelleListe(ul, felsen) {
+
+/* ---------- Filter nach Schwierigkeit (gilt für Karte, Liste und Felsenansicht) ---------- */
+const FILTER = 'fraju-filter';
+let filter = { von: '', bis: '' };
+try { const g = JSON.parse(localStorage.getItem(FILTER)); for (const k of ['von', 'bis']) if (GRADE.includes(g?.[k])) filter[k] = g[k]; } catch { /* nichts gemerkt */ }
+const filterAn = () => !!(filter.von || filter.bis);
+const filterText = () => filter.von === filter.bis ? filter.von : filter.von && filter.bis ? `${filter.von} bis ${filter.bis}` : filter.von ? `ab ${filter.von}` : `bis ${filter.bis}`;
+function routePasst(r) {
+  if (!filterAn()) return true;
+  const g = GRADE.indexOf(r.grad);
+  return g >= 0 && (!filter.von || g >= GRADE.indexOf(filter.von)) && (!filter.bis || g <= GRADE.indexOf(filter.bis));
+}
+// Liefert eine Funktion, die für einen Felsen sagt, ob mindestens eine seiner Routen passt
+async function felsenFilter() {
+  if (!filterAn()) return () => true;
+  const treffer = new Set((await db.alleRouten()).filter(r => !r.geloescht && routePasst(r)).map(r => r.fels));
+  return f => treffer.has(f.id) || (f.routen || []).some(routePasst);
+}
+function zeigeFilterKnoepfe() {
+  for (const id of ['filter-karte', 'filter-liste']) { $(id).textContent = filterAn() ? 'Filter: ' + filterText() : 'Filter'; $(id).classList.toggle('an', filterAn()); }
+}
+for (const id of ['fi-von', 'fi-bis']) $(id).append(...GRADE.map(g => new Option(g, g)));
+$('filter-karte').onclick = $('filter-liste').onclick = () => {
+  $('fi-von').value = filter.von; $('fi-bis').value = filter.bis; $('filter').returnValue = ''; $('filter').showModal();
+};
+$('filter').onclose = async () => {
+  const w = $('filter').returnValue;
+  if (w !== 'ok' && w !== 'aus') return;
+  let [von, bis] = w === 'ok' ? [$('fi-von').value, $('fi-bis').value] : ['', ''];
+  if (von && bis && GRADE.indexOf(von) > GRADE.indexOf(bis)) [von, bis] = [bis, von];
+  filter = { von, bis };
+  try { localStorage.setItem(FILTER, JSON.stringify(filter)); } catch { /* Speicher gesperrt */ }
+  zeigeFilterKnoepfe(); await zeigePunkte(); if (!$('liste').hidden) await zeigeListe();
+};
+zeigeFilterKnoepfe();
+
+function fuelleListe(ul, felsen, passt) {
   for (const i of ul.querySelectorAll('img')) { URL.revokeObjectURL(adressen.get(i)); adressen.delete(i); }
   ul.replaceChildren(...felsen.map(f => {
     const li = document.createElement('li'), a = document.createElement('a'), img = document.createElement('img'),
       d = document.createElement('div'), b = document.createElement('b'), s = document.createElement('span');
     a.href = '#/fels/' + f.id; img.alt = ''; zeigeBild(img, f.vorschau);
-    b.textContent = titel(f); s.textContent = datum(f.zeit) + (f.fremd ? ' · von ' + f.vonName : '') + (f.privat && kt.dabei() ? ' · nur auf diesem Gerät' : '') + (imGebiet(f) ? '' : ' · außerhalb der Karte');
+    b.textContent = titel(f); s.textContent = datum(f.zeit) + (f.fremd ? ' · von ' + f.vonName : '') + (f.privat && kt.dabei() ? ' · nur auf diesem Gerät' : '') + (imGebiet(f) ? '' : ' · außerhalb der Karte') + (passt(f) ? '' : ' · passt nicht zum Filter');
+    li.classList.toggle('aus', !passt(f));
     d.append(b, s); a.append(img, d); li.append(a); return li;
   }));
 }
@@ -189,17 +226,17 @@ function antippen(e) {
   const { x, y } = e.point, r = 14;
   const ids = [...new Set(karte.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers: ['meine-punkte'] }).map(f => f.properties.id))];
   if (ids.length === 1) location.hash = '#/fels/' + ids[0];
-  else if (ids.length > 1) Promise.all(ids.map(db.einer)).then(fs => {
-    fuelleListe($('auswahl').querySelector('ul'), fs.filter(Boolean)); $('auswahl').showModal();
+  else if (ids.length > 1) Promise.all(ids.map(db.einer)).then(async fs => {
+    fuelleListe($('auswahl').querySelector('ul'), fs.filter(Boolean), await felsenFilter()); $('auswahl').showModal();
   });
 }
 
 async function zeigePunkte() {
-  const felsen = await db.alle();
+  const felsen = await db.alle(), passt = await felsenFilter();
   $('anzahl').textContent = felsen.length ? `(${felsen.length})` : '';
   if (karteBereit) karte.getSource('meine').setData({
     type: 'FeatureCollection',
-    features: felsen.map(f => ({ type: 'Feature', properties: { id: f.id, name: f.name, fremd: !!f.fremd }, geometry: { type: 'Point', coordinates: [f.lon, f.lat] } })),
+    features: felsen.map(f => ({ type: 'Feature', properties: { id: f.id, name: f.name, fremd: !!f.fremd, aus: !passt(f) }, geometry: { type: 'Point', coordinates: [f.lon, f.lat] } })),
   });
 }
 function springe(p, zoom = 16) {
@@ -342,13 +379,14 @@ const grad = r => r.grad || 'Grad offen';
 const alleRouten = () => [...(offen.routen || []).map(route => ({ route, einzeln: false, darf: kt.darfAendern(offen), wer: offen.fremd ? offen.vonName : kt.konto.name })),
   ...weitere.map(route => ({ route, einzeln: true, darf: kt.darfRouteAendern(route), wer: route.von === kt.konto.uid ? kt.konto.name : route.vonName }))].map((e, nr) => ({ ...e, nr }));
 function zeigeRouten() {
-  const alle = alleRouten();
-  zeichne($('d-routen'), $('d-bild'), alle.filter(e => gewaehlt === 'alle' || e.route.id === gewaehlt));
+  const alle = alleRouten().map(e => ({ ...e, aus: !routePasst(e.route) })), n = alle.filter(e => !e.aus).length;
+  zeichne($('d-routen'), $('d-bild'), gewaehlt === 'alle' ? alle : alle.filter(e => e.route.id === gewaehlt).map(e => ({ ...e, aus: false })));   // eine einzeln gewählte Route bleibt farbig
   $('r-leer').hidden = alle.length > 0; $('r-kopfzeile').hidden = $('r-alle').hidden = !alle.length;
+  $('r-filter').hidden = !filterAn() || !alle.length; $('r-filter').textContent = `Filter ${filterText()}: ${n} von ${alle.length} Routen ${n === 1 ? 'passt' : 'passen'}`;
   $('r-alle').textContent = gewaehlt === 'alle' ? 'Alle ausblenden' : 'Alle anzeigen';
-  $('r-liste').replaceChildren(...alle.map(({ route, nr, einzeln, darf, wer }) => {
+  $('r-liste').replaceChildren(...alle.map(({ route, nr, einzeln, darf, wer, aus }) => {
     const li = document.createElement('li'), k = document.createElement('button'), i = document.createElement('i'), b = document.createElement('b'), g = document.createElement('span');
-    const an = route.id === gewaehlt;
+    const an = route.id === gewaehlt; li.classList.toggle('aus', aus);
     i.textContent = nr + 1; i.style.background = farbe(nr); b.textContent = route.name; g.textContent = grad(route);
     if (wer) { const w = document.createElement('small'); w.textContent = 'von ' + wer; b.append(w); }
     k.append(i, b, g); k.setAttribute('aria-pressed', an);
@@ -375,10 +413,10 @@ function zeigeRouten() {
   }));
 }
 async function speichereRouten(routen) {
-  const neu = { ...await db.einer(offen.id), routen }; await db.aendern(neu); offen = neu; kt.abgleich();
+  const neu = { ...await db.einer(offen.id), routen }; await db.aendern(neu); offen = neu; await zeigePunkte(); kt.abgleich();
 }
 async function speichereEinzeln(route) {
-  await db.aendereRoute(route); weitere = await holeWeitere(offen.id); kt.abgleich();
+  await db.aendereRoute(route); weitere = await holeWeitere(offen.id); await zeigePunkte(); kt.abgleich();
 }
 $('r-alle').onclick = () => { gewaehlt = gewaehlt === 'alle' ? null : 'alle'; zeigeRouten(); };
 $('r-grad').append(...GRADE.map(g => new Option(g, g)));
@@ -624,7 +662,11 @@ async function neueDaten() {
 
 /* ---------- Seiten (die Zurück-Taste von Android funktioniert dadurch) ---------- */
 async function zeigeListe() {
-  const f = (await db.alle()).sort((a, b) => b.zeit - a.zeit); fuelleListe($('eintraege'), f); $('leer').hidden = f.length > 0;
+  const alle = await db.alle(), passt = await felsenFilter(), n = alle.filter(passt).length;
+  // Passende Felsen stehen oben, sonst gilt überall: neueste zuerst
+  fuelleListe($('eintraege'), alle.sort((a, b) => passt(b) - passt(a) || b.zeit - a.zeit), passt);
+  $('leer').hidden = alle.length > 0; $('l-filter').hidden = !alle.length;
+  $('l-treffer').textContent = filterAn() ? `${n} von ${alle.length} Felsen ${n === 1 ? 'passt' : 'passen'}` : '';
 }
 async function zeigeSeite() {
   if (gesperrt() && !['', '#/konto'].includes(location.hash)) history.replaceState(null, '', location.pathname + location.search);
@@ -634,7 +676,7 @@ async function zeigeSeite() {
   if ((seite === 'neu' || seite === 'position') && !entwurf) return location.replace('#/');
   if (seite === 'position' && !karteBereit) return location.replace('#/neu');
   if (seite === 'route' && !(rEntwurf && offen)) return location.replace('#/');
-  $('auswahl').close(); $('karte-weg').close();
+  $('auswahl').close(); $('karte-weg').close(); $('filter').close();
   if (seite === 'neu') zeigeFormular();
   if (seite === 'fels') await zeigeDetail(id);
   if (seite === 'route') await zeigeRoutenSeite();
@@ -651,7 +693,7 @@ async function zeigeSeite() {
   }
   if (seite === 'konto') { if (!kt.verfuegbar) return location.replace('#/'); kt.lade(); zeigeKonto(); }
   const waehlt = seite === 'position';
-  $('fadenkreuz').hidden = $('waehlen').hidden = !waehlt; $('aktionen').hidden = waehlt;
+  $('fadenkreuz').hidden = $('waehlen').hidden = !waehlt; $('aktionen').hidden = $('filter-karte').hidden = waehlt;
   if (waehlt && entwurf.pos && imGebiet(entwurf.pos)) springe(entwurf.pos);
 }
 for (const z of document.querySelectorAll('.zurueck')) z.onclick = () => history.length > 1 ? history.back() : location.replace('#/');

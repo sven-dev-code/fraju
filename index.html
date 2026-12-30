@@ -61,11 +61,15 @@
 <section id="detail" class="seite" hidden>
   <header><button class="knopf hell zurueck">Zurück</button><h2 id="d-name"></h2></header>
   <div class="inhalt">
-    <a id="d-link" target="_blank"><img id="d-bild" alt=""></a>
+    <div class="bild"><img id="d-bild" alt=""><svg id="d-routen" aria-hidden="true"></svg></div>
+    <div id="routen-kopf"><h3>Routen</h3><button class="knopf rand" id="r-alle" hidden>Alle anzeigen</button></div>
+    <p id="r-leer">Noch keine Route eingezeichnet.</p>
+    <ul id="r-liste"></ul>
+    <button class="knopf voll" id="r-neu">Route hinzufügen</button>
     <p id="d-notiz"></p>
-    <dl><dt>Position</dt><dd id="d-pos"></dd><dt>Herkunft</dt><dd id="d-quelle"></dd><dt>Datum</dt><dd id="d-datum"></dd></dl>
+    <p id="d-datum"></p>
     <div class="reihe">
-      <button class="knopf voll" id="d-karte">Auf Karte zeigen</button>
+      <button class="knopf rand" id="d-karte">Auf Karte zeigen</button>
       <a class="knopf rand" id="d-navi">In Karten-App öffnen</a>
     </div>
     <div class="reihe">
@@ -73,6 +77,25 @@
       <button class="knopf rand gefahr" id="d-loeschen">Löschen</button>
     </div>
   </div>
+</section>
+
+<section id="route" class="seite" hidden>
+  <header><button class="knopf hell zurueck">Zurück</button><h2 id="r-titel">Route hinzufügen</h2></header>
+  <form id="r-form" class="inhalt">
+    <div class="wahl" role="group" aria-label="Zeichenart">
+      <button type="button" id="r-linie">Linie zeichnen</button>
+      <button type="button" id="r-punkte">Punkte setzen</button>
+    </div>
+    <p id="r-hilfe"></p>
+    <div class="bild"><img id="r-bild" alt="Foto zum Einzeichnen der Route"><svg id="r-flaeche"></svg></div>
+    <div class="reihe">
+      <button type="button" class="knopf rand" id="r-zurueck">Rückgängig</button>
+      <button type="button" class="knopf rand" id="r-leeren">Alles löschen</button>
+    </div>
+    <label>Name der Route <input id="r-name" maxlength="80" autocomplete="off"></label>
+    <label>Schwierigkeitsgrad (Fontainebleau) <select id="r-grad"><option value="">Noch offen</option></select></label>
+    <button class="knopf voll" id="r-ok">Route speichern</button>
+  </form>
 </section>
 
 <section id="liste" class="seite" hidden>
@@ -115,7 +138,7 @@
 </section>
 
 <dialog id="auswahl"><h2>Mehrere Felsen hier</h2><ul class="eintraege"></ul><form method="dialog"><button class="knopf rand">Schließen</button></form></dialog>
-<dialog id="sicher"><h2>Felsen löschen?</h2><p>Foto und Position werden von diesem Gerät entfernt. Das lässt sich nicht rückgängig machen.</p><form method="dialog" class="reihe"><button class="knopf rand" value="nein">Behalten</button><button class="knopf gefahr-voll" value="ja">Löschen</button></form></dialog>
+<dialog id="sicher"><h2 id="s-titel"></h2><p id="s-text"></p><form method="dialog" class="reihe"><button class="knopf rand" value="nein">Behalten</button><button class="knopf gefahr-voll" value="ja">Löschen</button></form></dialog>
 <div id="meldung" role="status" hidden></div>
 
 <input type="file" id="in-kamera" accept="image/*" capture="environment" hidden>

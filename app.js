@@ -5,6 +5,7 @@ import * as db from './db.js';
 import { stil } from './kartenstil.js';
 import * as speicher from './kartenspeicher.js';
 import { REGIONEN } from './karten.js';
+import { zeichne, zeichenflaeche, farbe, GRADE } from './routen.js';
 import { BAYERN, START, PFLICHT, FOTO_MAX, APP_NAME } from './config.js';
 
 const $ = id => document.getElementById(id);
@@ -286,24 +287,111 @@ $('form').onsubmit = async e => {
 };
 
 /* ---------- Detailseite ---------- */
-let offen = null;
+let offen = null, gewaehlt = null;
+// Lädt das Foto und gibt dem Rahmen das Seitenverhältnis, damit Routen genau auf dem Bild liegen
+async function zeigeFoto(img, blob) {
+  zeigeBild(img, blob); await img.decode().catch(() => {});
+  img.parentElement.style.setProperty('--b', img.naturalWidth || 4); img.parentElement.style.setProperty('--h', img.naturalHeight || 3);
+}
 async function zeigeDetail(id) {
   const f = offen = await db.einer(id);
   if (!f) { melde('Dieser Felsen ist nicht mehr gespeichert.'); return location.replace('#/'); }
-  $('d-name').textContent = titel(f); $('d-notiz').textContent = f.notiz;
-  $('d-link').href = zeigeBild($('d-bild'), f.foto); $('d-bild').alt = 'Foto: ' + titel(f);
-  $('d-pos').textContent = koord(f) + (f.genau ? ` (auf ${f.genau} m genau)` : '');
-  $('d-quelle').textContent = QUELLE[f.quelle]; $('d-datum').textContent = datum(f.zeit);
+  gewaehlt = null;
+  $('d-name').textContent = titel(f); $('d-notiz').textContent = f.notiz; $('d-datum').textContent = datum(f.zeit);
+  $('d-bild').alt = 'Foto: ' + titel(f);
   $('d-navi').href = `geo:${f.lat},${f.lon}?q=${f.lat},${f.lon}(${encodeURIComponent(titel(f))})`;
+  await zeigeFoto($('d-bild'), f.foto); zeigeRouten();
 }
+
+/* ---------- Routen ---------- */
+const grad = r => r.grad || 'Grad offen';
+function zeigeRouten() {
+  const alle = (offen.routen || []).map((route, nr) => ({ route, nr }));
+  zeichne($('d-routen'), $('d-bild'), alle.filter(e => !gewaehlt || e.route.id === gewaehlt));
+  $('r-leer').hidden = alle.length > 0; $('r-alle').hidden = !gewaehlt;
+  $('r-liste').replaceChildren(...alle.map(({ route, nr }) => {
+    const li = document.createElement('li'), k = document.createElement('button'), i = document.createElement('i'), b = document.createElement('b'), g = document.createElement('span');
+    const an = route.id === gewaehlt;
+    i.textContent = nr + 1; i.style.background = farbe(nr); b.textContent = route.name; g.textContent = grad(route);
+    k.append(i, b, g); k.setAttribute('aria-pressed', an);
+    k.onclick = () => { gewaehlt = an ? null : route.id; zeigeRouten(); if (gewaehlt) $('d-bild').scrollIntoView({ block: 'nearest' }); };
+    li.append(k);
+    if (an) {
+      const d = document.createElement('div'), be = document.createElement('button'), lo = document.createElement('button');
+      d.className = 'reihe'; be.className = 'knopf rand'; lo.className = 'knopf rand gefahr';
+      be.textContent = 'Route bearbeiten'; lo.textContent = 'Route löschen';
+      be.onclick = () => {
+        rEntwurf = { fels: offen.id, id: route.id, name: route.name, grad: route.grad, art: route.art,
+          linie: route.art === 'linie' ? structuredClone(route.zuege) : [], punkte: route.art === 'punkte' ? structuredClone(route.zuege[0]) : [] };
+        location.hash = '#/route';
+      };
+      lo.onclick = async () => {
+        if (!await frage('Route löschen?', `„${route.name}“ wird entfernt. Das Foto bleibt erhalten.`)) return;
+        await speichereRouten(offen.routen.filter(r => r.id !== route.id)); gewaehlt = null; zeigeRouten();
+      };
+      d.append(be, lo); li.append(d);
+    }
+    return li;
+  }));
+}
+async function speichereRouten(routen) {
+  const neu = { ...offen, routen }; await db.speichern(neu); offen = neu;
+}
+$('r-alle').onclick = () => { gewaehlt = null; zeigeRouten(); };
+$('r-grad').append(...GRADE.map(g => new Option(g, g)));
+
+// Der Entwurf bleibt beim Verlassen der Seite erhalten, falls eine Wischgeste beim Zeichnen „Zurück“ auslöst
+let rEntwurf = null;
+const rZuege = () => rEntwurf.art === 'linie' ? rEntwurf.linie : rEntwurf.punkte.length ? [rEntwurf.punkte] : [];
+$('r-neu').onclick = () => {
+  if (!rEntwurf || rEntwurf.id || rEntwurf.fels !== offen.id) rEntwurf = { fels: offen.id, id: null, name: '', grad: '', art: 'linie', linie: [], punkte: [] };
+  location.hash = '#/route';
+};
+function rNr() { const l = offen.routen || [], i = l.findIndex(r => r.id === rEntwurf.id); return i < 0 ? l.length : i; }
+function zeigeZeichnung() {
+  const l = rEntwurf.art === 'linie', leer = !rZuege().length;
+  $('r-linie').setAttribute('aria-pressed', l); $('r-punkte').setAttribute('aria-pressed', !l);
+  $('r-hilfe').textContent = l ? 'Fahre die Route mit dem Finger im Bild nach, vom Start bis zum Ausstieg.'
+    : 'Tippe die Griffe der Reihe nach an, vom Start bis zum Ausstieg. Die App verbindet sie. Punkte kannst du verschieben.';
+  zeichne($('r-flaeche'), $('r-bild'), [{ route: { art: rEntwurf.art, zuege: rZuege() }, nr: rNr() }]);
+  $('r-zurueck').disabled = $('r-leeren').disabled = leer;
+  $('r-ok').disabled = !rZuege().some(z => z.length > 1);
+}
+async function zeigeRoutenSeite() {
+  $('r-titel').textContent = rEntwurf.id ? 'Route bearbeiten' : 'Route hinzufügen';
+  $('r-name').value = rEntwurf.name; $('r-name').placeholder = 'Route ' + (rNr() + 1); $('r-grad').value = rEntwurf.grad;
+  await zeigeFoto($('r-bild'), offen.foto); zeigeZeichnung();
+}
+zeichenflaeche($('r-flaeche'), () => rEntwurf, zeigeZeichnung);
+$('r-linie').onclick = () => { rEntwurf.art = 'linie'; zeigeZeichnung(); };
+$('r-punkte').onclick = () => { rEntwurf.art = 'punkte'; zeigeZeichnung(); };
+$('r-zurueck').onclick = () => { rEntwurf[rEntwurf.art].pop(); zeigeZeichnung(); };
+$('r-leeren').onclick = () => { rEntwurf[rEntwurf.art] = []; zeigeZeichnung(); };
+$('r-name').oninput = e => { rEntwurf.name = e.target.value; };
+$('r-grad').onchange = e => { rEntwurf.grad = e.target.value; };
+$('r-form').onsubmit = async e => {
+  e.preventDefault();
+  if ($('r-ok').disabled) return;
+  $('r-ok').disabled = true;
+  const l = offen.routen || [], nr = rNr();
+  const route = { id: rEntwurf.id || crypto.randomUUID(), name: rEntwurf.name.trim() || 'Route ' + (nr + 1), grad: rEntwurf.grad, art: rEntwurf.art, zuege: rZuege().filter(z => z.length > 1) };
+  try { await speichereRouten(rEntwurf.id ? l.map(r => r.id === route.id ? route : r) : [...l, route]); }
+  catch (f) { console.error(f); $('r-ok').disabled = false; return melde('Speichern fehlgeschlagen. Ist auf dem Gerät noch Platz frei?'); }
+  rEntwurf = null; history.back(); melde('Route gespeichert.');
+};
+
 $('d-karte').onclick = () => { const f = offen; location.hash = '#/'; springe(f); };
 $('d-aendern').onclick = () => {
   const { lat, lon, genau, quelle, ...rest } = offen;
   entwurf = { ...rest, pos: { lat, lon, genau, quelle }, bestehend: true }; sucht = false; location.hash = '#/neu';
 };
-$('d-loeschen').onclick = () => { $('sicher').returnValue = ''; $('sicher').showModal(); };
-$('sicher').onclose = async () => {
-  if ($('sicher').returnValue !== 'ja') return;
+function frage(ueberschrift, text) {
+  $('s-titel').textContent = ueberschrift; $('s-text').textContent = text;
+  $('sicher').returnValue = ''; $('sicher').showModal();
+  return new Promise(ok => $('sicher').addEventListener('close', () => ok($('sicher').returnValue === 'ja'), { once: true }));
+}
+$('d-loeschen').onclick = async () => {
+  if (!await frage('Felsen löschen?', 'Foto, Position und Routen werden von diesem Gerät entfernt. Das lässt sich nicht rückgängig machen.')) return;
   await db.loeschen(offen.id); await zeigePunkte(); history.back(); melde('Gelöscht.');
 };
 
@@ -328,16 +416,18 @@ async function zeigeSeite() {
   const [, seite = '', id] = location.hash.split('/');
   if ((seite === 'neu' || seite === 'position') && !entwurf) return location.replace('#/');
   if (seite === 'position' && !karteBereit) return location.replace('#/neu');
+  if (seite === 'route' && !(rEntwurf && offen)) return location.replace('#/');
   $('auswahl').close();
   if (seite === 'neu') zeigeFormular();
   if (seite === 'fels') await zeigeDetail(id);
+  if (seite === 'route') await zeigeRoutenSeite();
   if (seite === 'liste') {
     const f = (await db.alle()).sort((a, b) => b.zeit - a.zeit); fuelleListe($('eintraege'), f); $('leer').hidden = f.length > 0;
   }
   if (seite === 'teilen') zeigeTeilen();
   if (seite === 'karten') zeigeKarten();
   if (seite !== 'neu' && seite !== 'position') { gpsStopp(); entwurf = null; }
-  for (const [el, n] of [['formular', 'neu'], ['detail', 'fels'], ['liste', 'liste'], ['karten', 'karten'], ['teilen', 'teilen']]) {
+  for (const [el, n] of [['formular', 'neu'], ['detail', 'fels'], ['route', 'route'], ['liste', 'liste'], ['karten', 'karten'], ['teilen', 'teilen']]) {
     $(el).hidden = seite !== n; if (seite === n) $(el).scrollTop = 0;
   }
   const waehlt = seite === 'position';

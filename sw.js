@@ -1,7 +1,7 @@
 // Hält die App-Dateien offline bereit. Bei jeder Änderung an der App VERSION erhöhen.
-const VERSION = '2';
+const VERSION = '3';
 const CACHE = 'fraju-app-' + VERSION;
-const DATEIEN = ['./', 'style.css', 'app.js', 'config.js', 'db.js', 'kartenstil.js', 'kartenspeicher.js', 'karten.js', 'manifest.webmanifest',
+const DATEIEN = ['./', 'style.css', 'app.js', 'config.js', 'db.js', 'kartenstil.js', 'kartenspeicher.js', 'karten.js', 'routen.js', 'manifest.webmanifest',
   'vendor/maplibre-gl.js', 'vendor/maplibre-gl-worker.js', 'vendor/maplibre-gl.css', 'vendor/pmtiles.js',
   'vendor/exifr.js', 'vendor/qrcode.js', 'icons/icon-192.png', 'icons/icon-512.png'];
 

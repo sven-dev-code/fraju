@@ -577,11 +577,12 @@ const VERLAUF = {
   'fels-neu': (e, f) => `hat ${f} angelegt`, 'fels-geaendert': (e, f) => `hat ${f} geändert`, 'fels-geloescht': (e, f) => `hat ${f} gelöscht`, 'fels-privat': (e, f) => `teilt ${f} nicht mehr`,
   'route-neu': (e, f) => `hat Route „${e.name}“ an ${f} angelegt`, 'route-geaendert': (e, f) => `hat Route „${e.name}“ an ${f} geändert`, 'route-geloescht': (e, f) => `hat Route „${e.name}“ an ${f} gelöscht`,
   'zugang-frei': e => `hat ${e.name} freigegeben`, 'zugang-gesperrt': e => `hat den Zugang von ${e.name} beendet`, 'zugang-entfernt': e => `hat ${e.name} entfernt`,
+  'verlauf-geleert': () => 'hat den Changelog gelöscht',
   registriert: () => 'hat sich angemeldet und um Freigabe gebeten',
 };
 let vEintraege = [], vMehr = false;
 async function zeigeVerlauf(weiter = false) {
-  $('v-mehr').disabled = true; if (!weiter) { $('v-liste').replaceChildren(); $('v-mehr').hidden = true; $('v-meldung').textContent = 'Wird geladen …'; }
+  $('v-mehr').disabled = true; if (!weiter) { $('v-liste').replaceChildren(); $('v-mehr').hidden = $('v-leeren').hidden = true; $('v-meldung').textContent = 'Wird geladen …'; }
   try {
     const a = await kt.holeVerlauf(weiter); vEintraege = weiter ? [...vEintraege, ...a.eintraege] : a.eintraege; vMehr = a.mehr;
     $('v-meldung').textContent = '';
@@ -590,7 +591,7 @@ async function zeigeVerlauf(weiter = false) {
     $('v-meldung').textContent = e.code === 'permission-denied' ? 'Die Zugriffsregeln in Firebase kennen den Changelog noch nicht.' : 'Der Changelog konnte nicht geladen werden. Ist Internet da?';
     return;
   }
-  const ms = e => e.geaendert.toMillis(), k = kt.konto, ende = vMehr ? ms(vEintraege.at(-1)) : 0;
+  const ms = e => e.geaendert.toMillis(), k = kt.konto, geleert = vEintraege.find(e => e.was === 'verlauf-geleert'), ende = vMehr ? ms(vEintraege.at(-1)) : geleert ? ms(geleert) : 0;
   // Anmeldungen stehen in der Benutzerliste, neue Benutzer dürfen selbst noch nichts eintragen
   const alle = [...vEintraege, ...k.benutzer.filter(b => b.seit?.toMillis?.() >= ende).map(b => ({ was: 'registriert', von: b.uid, vonName: b.name, geaendert: b.seit, zeit: b.seit.toMillis() }))].sort((a, b) => ms(b) - ms(a));
   $('v-liste').replaceChildren(...alle.filter(e => VERLAUF[e.was]).map(e => {
@@ -602,7 +603,14 @@ async function zeigeVerlauf(weiter = false) {
   }));
   if (!alle.length) $('v-meldung').textContent = 'Noch keine Einträge. Ab jetzt wird jede Änderung hier festgehalten.';
   $('v-mehr').hidden = !vMehr; $('v-mehr').disabled = false;
+  $('v-leeren').hidden = !alle.some(e => e.was !== 'verlauf-geleert');
 }
+$('v-leeren').onclick = async () => {
+  if (!await frage('Changelog löschen?', 'Alle Einträge werden für immer gelöscht. Felsen, Routen und Benutzer bleiben. Im neuen Changelog steht dann, dass du ihn gelöscht hast.')) return;
+  $('v-leeren').disabled = true; let text = 'Changelog gelöscht.';
+  try { await kt.leereVerlauf(); } catch (e) { console.warn('Changelog:', e.code || e); text = e.code === 'permission-denied' ? 'Die Zugriffsregeln in Firebase erlauben das Löschen noch nicht.' : 'Das hat nicht geklappt. Ist Internet da?'; }
+  $('v-leeren').disabled = false; melde(text); zeigeVerlauf();
+};
 $('v-mehr').onclick = () => zeigeVerlauf(true);
 async function neueDaten() {
   await zeigePunkte();

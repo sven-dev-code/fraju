@@ -117,7 +117,7 @@ async function nurBenutzer() { await pruefeZugang(); melden(); }
 
 /* ---------- Changelog ---------- */
 // Jede Änderung und ihr Eintrag gehen zusammen zum Server, damit keins ohne das andere ankommt. Lesen darf nur der Admin.
-// was: fels-neu, fels-geaendert, fels-geloescht, fels-privat, route-neu, route-geaendert, route-geloescht, zugang-frei, zugang-gesperrt, zugang-entfernt
+// was: fels-neu, fels-geaendert, fels-geloescht, fels-privat, route-neu, route-geaendert, route-geloescht, zugang-frei, zugang-gesperrt, zugang-entfernt, verlauf-geleert
 async function mitVerlauf(tun, ref, eintraege, zeit = Date.now()) {
   const kurz = v => String(v || '').slice(0, 100), einzeln = b => { tun(b, ref); return b; };
   const alles = einzeln(fb.writeBatch(fs));
@@ -157,6 +157,17 @@ export async function holeVerlauf(weiter) {
   const l = (await fb.getDocs(fb.query(fb.collection(fs, 'verlauf'), fb.orderBy('geaendert', 'desc'), ...(weiter && letzter ? [fb.startAfter(letzter)] : []), fb.limit(SEITE)))).docs;
   letzter = l.at(-1) || letzter;
   return { eintraege: l.map(d => d.data()), mehr: l.length === SEITE };
+}
+// Löscht alles, was beim Start da ist, und hält danach fest, wer den Changelog geleert hat
+export async function leereVerlauf() {
+  await lade();
+  const alle = fb.collection(fs, 'verlauf'), neuester = (await fb.getDocs(fb.query(alle, fb.orderBy('geaendert', 'desc'), fb.limit(1)))).docs[0];
+  for (let l; neuester; ) {
+    l = (await fb.getDocs(fb.query(alle, fb.where('geaendert', '<=', neuester.data().geaendert), fb.orderBy('geaendert'), fb.limit(200)))).docs;
+    if (!l.length) break;
+    const b = fb.writeBatch(fs); for (const d of l) b.delete(d.ref); await b.commit();
+  }
+  await mitVerlauf(() => {}, null, [{ was: 'verlauf-geleert' }]);
 }
 
 /* ---------- Abgleich ---------- */

@@ -287,7 +287,8 @@ $('form').onsubmit = async e => {
 };
 
 /* ---------- Detailseite ---------- */
-let offen = null, gewaehlt = null;
+let offen = null, gewaehlt = null;   // gewaehlt: null = keine Route im Bild, 'alle' oder die id einer Route
+let geradeGespeichert = null;
 // Lädt das Foto und gibt dem Rahmen das Seitenverhältnis, damit Routen genau auf dem Bild liegen
 async function zeigeFoto(img, blob) {
   zeigeBild(img, blob); await img.decode().catch(() => {});
@@ -296,7 +297,7 @@ async function zeigeFoto(img, blob) {
 async function zeigeDetail(id) {
   const f = offen = await db.einer(id);
   if (!f) { melde('Dieser Felsen ist nicht mehr gespeichert.'); return location.replace('#/'); }
-  gewaehlt = null;
+  gewaehlt = geradeGespeichert; geradeGespeichert = null;
   $('d-name').textContent = titel(f); $('d-notiz').textContent = f.notiz; $('d-datum').textContent = datum(f.zeit);
   $('d-bild').alt = 'Foto: ' + titel(f);
   $('d-navi').href = `geo:${f.lat},${f.lon}?q=${f.lat},${f.lon}(${encodeURIComponent(titel(f))})`;
@@ -307,8 +308,9 @@ async function zeigeDetail(id) {
 const grad = r => r.grad || 'Grad offen';
 function zeigeRouten() {
   const alle = (offen.routen || []).map((route, nr) => ({ route, nr }));
-  zeichne($('d-routen'), $('d-bild'), alle.filter(e => !gewaehlt || e.route.id === gewaehlt));
-  $('r-leer').hidden = alle.length > 0; $('r-alle').hidden = !gewaehlt;
+  zeichne($('d-routen'), $('d-bild'), alle.filter(e => gewaehlt === 'alle' || e.route.id === gewaehlt));
+  $('r-leer').hidden = alle.length > 0; $('r-kopfzeile').hidden = $('r-alle').hidden = !alle.length;
+  $('r-alle').textContent = gewaehlt === 'alle' ? 'Alle ausblenden' : 'Alle anzeigen';
   $('r-liste').replaceChildren(...alle.map(({ route, nr }) => {
     const li = document.createElement('li'), k = document.createElement('button'), i = document.createElement('i'), b = document.createElement('b'), g = document.createElement('span');
     const an = route.id === gewaehlt;
@@ -337,7 +339,7 @@ function zeigeRouten() {
 async function speichereRouten(routen) {
   const neu = { ...offen, routen }; await db.speichern(neu); offen = neu;
 }
-$('r-alle').onclick = () => { gewaehlt = null; zeigeRouten(); };
+$('r-alle').onclick = () => { gewaehlt = gewaehlt === 'alle' ? null : 'alle'; zeigeRouten(); };
 $('r-grad').append(...GRADE.map(g => new Option(g, g)));
 
 // Der Entwurf bleibt beim Verlassen der Seite erhalten, falls eine Wischgeste beim Zeichnen „Zurück“ auslöst
@@ -377,7 +379,7 @@ $('r-form').onsubmit = async e => {
   const route = { id: rEntwurf.id || crypto.randomUUID(), name: rEntwurf.name.trim() || 'Route ' + (nr + 1), grad: rEntwurf.grad, art: rEntwurf.art, zuege: rZuege().filter(z => z.length > 1) };
   try { await speichereRouten(rEntwurf.id ? l.map(r => r.id === route.id ? route : r) : [...l, route]); }
   catch (f) { console.error(f); $('r-ok').disabled = false; return melde('Speichern fehlgeschlagen. Ist auf dem Gerät noch Platz frei?'); }
-  rEntwurf = null; history.back(); melde('Route gespeichert.');
+  rEntwurf = null; geradeGespeichert = route.id; history.back(); melde('Route gespeichert.');
 };
 
 $('d-karte').onclick = () => { const f = offen; location.hash = '#/'; springe(f); };

@@ -10,6 +10,8 @@ export const verfuegbar = !!FIREBASE;
 export const konto = { bereit: false, uid: null, name: '', email: '', admin: false, status: 'aus', benutzer: [], laeuft: false, fehler: '', zuletzt: 0 };
 export const dabei = () => konto.status === 'frei';
 export const darfAendern = f => !f.fremd || (konto.admin && dabei());
+// Für Routen auf fremden Felsen zählt, wer die Route angelegt hat, nicht wem der Felsen gehört
+export const darfRouteAendern = r => dabei() && (konto.admin || r.von === konto.uid);
 
 const MERK = 'fraju-konto';
 let fb, auth, fs, melden = () => {}, neueDaten = () => {}, ladend;
@@ -52,7 +54,9 @@ export const abmelden = () => fb.signOut(auth);
 // Felsen anderer verschwinden vom Gerät, wenn der Zugang endet oder man sich abmeldet
 async function raeumeFremdes() {
   for (const f of await db.alle()) if (f.fremd) await db.loeschen(f.id);
-  await db.merke('abgleich', null); neueDaten();
+  // Eigene Routen, die noch nicht hochgeladen sind, bleiben erhalten
+  for (const r of await db.alleRouten()) if (!(r.von === konto.uid && offen(r))) await db.loescheRoute(r.id);
+  await db.merke('abgleich', null); await db.merke('abgleich-routen', null); neueDaten();
 }
 
 /* ---------- Zugang ---------- */
@@ -95,6 +99,8 @@ export async function abgleich() {
     await pruefeZugang(); melden();
     if (dabei()) {
       await loescheOben(); await ladeHoch(); await holeNeues();
+      const routenFehler = await ladeRoutenHoch(); await holeRouten();
+      if (routenFehler) konto.fehler = 'Einzelne Routen konnten nicht hochgeladen werden. Sie bleiben auf diesem Gerät gespeichert.';
       konto.zuletzt = Date.now(); merken();
     }
   } catch (e) {
@@ -109,7 +115,8 @@ export async function abgleich() {
 const meins = f => !f.fremd && (!f.von || f.von === konto.uid);
 const offen = f => f.hoch !== f.stand || !f.hoch;
 const wartetAufHochladen = f => !f.privat && offen(f) && (meins(f) || (f.fremd && konto.admin));
-export const zaehle = felsen => ({ offen: felsen.filter(wartetAufHochladen).length, privat: felsen.filter(f => f.privat && meins(f)).length });
+const routeWartet = r => offen(r) && (r.von === konto.uid || (konto.admin && !!r.hoch));
+export const zaehle = (felsen, routen) => ({ offen: felsen.filter(wartetAufHochladen).length, routen: routen.filter(routeWartet).length, privat: felsen.filter(f => f.privat && meins(f)).length });
 
 async function loescheOben() {
   for (const l of await db.gemerkt('loeschen') || []) {
@@ -121,6 +128,7 @@ async function loescheOben() {
     await db.merke('loeschen', (await db.gemerkt('loeschen') || []).filter(x => x.id !== l.id));
   }
 }
+const runde = zuege => zuege.map(z => z.map(p => p.map(v => +v.toFixed(4))));
 const bytes = async b => fb.Bytes.fromUint8Array(new Uint8Array(await b.arrayBuffer()));
 async function ladeHoch() {
   for (const { id } of (await db.alle()).filter(wartetAufHochladen)) {
@@ -129,7 +137,7 @@ async function ladeHoch() {
     const von = f.von || konto.uid, vonName = f.vonName || konto.name.slice(0, 100);
     if (!f.fremd && !f.fotoHoch)
       await fb.setDoc(fb.doc(fs, 'fotos', id), { von, bild: await bytes(await zumTeilen(f.foto)), vorschau: await bytes(f.vorschau) });
-    const routen = JSON.stringify((f.routen || []).map(r => ({ ...r, zuege: r.zuege.map(z => z.map(p => p.map(v => +v.toFixed(4)))) })));
+    const routen = JSON.stringify((f.routen || []).map(r => ({ ...r, zuege: runde(r.zuege) })));
     await fb.setDoc(fb.doc(fs, 'felsen', id), {
       von, vonName, name: f.name, notiz: f.notiz, lat: f.lat, lon: f.lon, genau: f.genau ?? null, quelle: f.quelle, zeit: f.zeit,
       routen, geloescht: false, geaendert: fb.serverTimestamp(),
@@ -140,12 +148,52 @@ async function ladeHoch() {
     else await db.merkeLoeschung({ id, ...neu });
   }
 }
-function pruefeRouten(text) {
-  try {
-    const zahl = v => typeof v === 'number' && v >= 0 && v <= 1;
-    return JSON.parse(text).filter(r => Array.isArray(r.zuege) && r.zuege.length && r.zuege.every(z => Array.isArray(z) && z.length > 1 && z.every(p => Array.isArray(p) && zahl(p[0]) && zahl(p[1]))))
-      .map(r => ({ id: String(r.id), name: String(r.name).slice(0, 80), grad: GRADE.includes(r.grad) ? r.grad : '', art: r.art === 'punkte' ? 'punkte' : 'linie', zuege: r.zuege }));
-  } catch { return []; }
+// Routen auf fremden Felsen liegen einzeln beim Server, damit jede ihren eigenen Ersteller hat
+async function ladeRoutenHoch() {
+  let fehler = false;
+  for (const { id } of (await db.alleRouten()).filter(routeWartet)) {
+    const r = await db.eineRoute(id); if (!r || !routeWartet(r)) continue;
+    if (r.geloescht && !r.hoch) { await db.loescheRoute(id); continue; }
+    const ref = fb.doc(fs, 'routen', id);
+    try {
+      await fb.setDoc(ref, { fels: r.fels, von: r.von, vonName: r.vonName, zeit: r.zeit, geloescht: !!r.geloescht, geaendert: fb.serverTimestamp(),
+        ...(r.geloescht ? { name: '', grad: '', art: r.art, zuege: '[]' } : { name: r.name, grad: r.grad, art: r.art, zuege: JSON.stringify(runde(r.zuege)) }) });
+    } catch (e) {
+      if (!abgelehnt(e)) throw e;
+      // Abgelehnt wird auch, was der Admin inzwischen gelöscht hat. Dann verschwindet die Route hier ebenfalls.
+      const da = await fb.getDoc(ref).catch(x => { if (!abgelehnt(x)) throw x; });
+      if (da?.exists() && da.data().geloescht) { await db.loescheRoute(id); neueDaten(); } else fehler = true;
+      continue;
+    }
+    const jetzt = await db.eineRoute(id);      // kann inzwischen geändert worden sein
+    if (jetzt?.geloescht && jetzt.stand === r.stand) await db.loescheRoute(id);
+    else if (jetzt) await db.speichereRoute({ ...jetzt, hoch: r.stand });
+  }
+  return fehler;
+}
+async function holeRouten() {
+  const merk = await db.gemerkt('abgleich-routen'), seit = merk?.uid === konto.uid ? merk.ms : 0;
+  const q = fb.query(fb.collection(fs, 'routen'), fb.where('geaendert', '>', fb.Timestamp.fromMillis(Math.max(0, seit - 120000))), fb.orderBy('geaendert'));
+  let etwas = false, docs;
+  try { docs = (await fb.getDocs(q)).docs; }
+  catch (e) { if (abgelehnt(e)) return console.warn('Routen: Die Zugriffsregeln kennen die Sammlung „routen“ noch nicht.'); throw e; }
+  for (const s of docs) {
+    const d = s.data(), id = s.id, ms = d.geaendert.toMillis(), l = await db.eineRoute(id);
+    if (d.geloescht) { if (l) { await db.loescheRoute(id); etwas = true; } }
+    else if (l?.fern !== ms && !(l && routeWartet(l))) {
+      const [r] = pruefeRouten([{ id, name: d.name, grad: d.grad, art: d.art, zuege: lies(d.zuege) }]);
+      if (r) { await db.speichereRoute({ ...r, fels: String(d.fels), von: d.von, vonName: String(d.vonName), zeit: +d.zeit, stand: ms, hoch: ms, fern: ms }); etwas = true; }
+    }
+    await db.merke('abgleich-routen', { uid: konto.uid, ms });
+  }
+  if (etwas) neueDaten();
+}
+const lies = text => { try { return JSON.parse(text); } catch { return null; } };
+function pruefeRouten(liste) {
+  const zahl = v => typeof v === 'number' && v >= 0 && v <= 1;
+  if (!Array.isArray(liste)) return [];
+  return liste.filter(r => Array.isArray(r?.zuege) && r.zuege.length && r.zuege.every(z => Array.isArray(z) && z.length > 1 && z.every(p => Array.isArray(p) && zahl(p[0]) && zahl(p[1]))))
+    .map(r => ({ id: String(r.id), name: String(r.name).slice(0, 80), grad: GRADE.includes(r.grad) ? r.grad : '', art: r.art === 'punkte' ? 'punkte' : 'linie', zuege: r.zuege }));
 }
 async function holeNeues() {
   const merk = await db.gemerkt('abgleich'), seit = merk?.uid === konto.uid ? merk.ms : 0;
@@ -169,7 +217,7 @@ async function holeNeues() {
         if (bild && nun?.stand === l?.stand) {
           const stand = ms;
           await db.speichern({ id, ...bild, name: String(d.name), notiz: String(d.notiz), lat: +d.lat, lon: +d.lon, genau: d.genau, quelle: d.quelle, zeit: +d.zeit,
-            routen: pruefeRouten(d.routen), von: d.von, vonName: String(d.vonName), fremd: d.von !== konto.uid, stand, hoch: stand, fotoHoch: true, fern: ms });
+            routen: pruefeRouten(lies(d.routen)), von: d.von, vonName: String(d.vonName), fremd: d.von !== konto.uid, stand, hoch: stand, fotoHoch: true, fern: ms });
           etwas = true;
         }
       }

@@ -316,6 +316,8 @@ $('form').onsubmit = async e => {
 /* ---------- Detailseite ---------- */
 let offen = null, gewaehlt = null;   // gewaehlt: null = keine Route im Bild, 'alle' oder die id einer Route
 let geradeGespeichert = null;
+let weitere = [];   // Routen, die andere als der Ersteller des Felsens angelegt haben
+const holeWeitere = async id => (await db.alleRouten()).filter(r => r.fels === id && !r.geloescht).sort((a, b) => a.zeit - b.zeit);
 // Lädt das Foto und gibt dem Rahmen das Seitenverhältnis, damit Routen genau auf dem Bild liegen
 async function zeigeFoto(img, blob) {
   zeigeBild(img, blob); await img.decode().catch(() => {});
@@ -324,9 +326,10 @@ async function zeigeFoto(img, blob) {
 async function zeigeDetail(id) {
   const f = offen = await db.einer(id);
   if (!f) { melde('Dieser Felsen ist nicht mehr gespeichert.'); return location.replace('#/'); }
+  weitere = await holeWeitere(id);
   gewaehlt = geradeGespeichert; geradeGespeichert = null;
   const darf = kt.darfAendern(f);
-  for (const k of ['r-neu', 'd-aendern', 'd-loeschen']) $(k).hidden = !darf;
+  for (const k of ['d-aendern', 'd-loeschen']) $(k).hidden = !darf;
   $('d-name').textContent = titel(f); $('d-notiz').textContent = f.notiz; $('d-datum').textContent = datum(f.zeit) + (f.fremd ? ' · von ' + f.vonName : '');
   $('d-bild').alt = 'Foto: ' + titel(f);
   $('d-navi').href = `geo:${f.lat},${f.lon}?q=${f.lat},${f.lon}(${encodeURIComponent(titel(f))})`;
@@ -335,30 +338,36 @@ async function zeigeDetail(id) {
 
 /* ---------- Routen ---------- */
 const grad = r => r.grad || 'Grad offen';
+// Alle Routen des offenen Felsens. einzeln: liegt nicht im Felsen, sondern gehört einem anderen Ersteller
+const alleRouten = () => [...(offen.routen || []).map(route => ({ route, einzeln: false, darf: kt.darfAendern(offen), wer: offen.fremd ? offen.vonName : '' })),
+  ...weitere.map(route => ({ route, einzeln: true, darf: kt.darfRouteAendern(route), wer: route.von === kt.konto.uid ? '' : route.vonName }))].map((e, nr) => ({ ...e, nr }));
 function zeigeRouten() {
-  const alle = (offen.routen || []).map((route, nr) => ({ route, nr }));
+  const alle = alleRouten();
   zeichne($('d-routen'), $('d-bild'), alle.filter(e => gewaehlt === 'alle' || e.route.id === gewaehlt));
   $('r-leer').hidden = alle.length > 0; $('r-kopfzeile').hidden = $('r-alle').hidden = !alle.length;
   $('r-alle').textContent = gewaehlt === 'alle' ? 'Alle ausblenden' : 'Alle anzeigen';
-  $('r-liste').replaceChildren(...alle.map(({ route, nr }) => {
+  $('r-liste').replaceChildren(...alle.map(({ route, nr, einzeln, darf, wer }) => {
     const li = document.createElement('li'), k = document.createElement('button'), i = document.createElement('i'), b = document.createElement('b'), g = document.createElement('span');
     const an = route.id === gewaehlt;
     i.textContent = nr + 1; i.style.background = farbe(nr); b.textContent = route.name; g.textContent = grad(route);
+    if (wer) { const w = document.createElement('small'); w.textContent = 'von ' + wer; b.append(w); }
     k.append(i, b, g); k.setAttribute('aria-pressed', an);
     k.onclick = () => { gewaehlt = an ? null : route.id; zeigeRouten(); if (gewaehlt) $('d-bild').scrollIntoView({ block: 'nearest' }); };
     li.append(k);
-    if (an && kt.darfAendern(offen)) {
+    if (an && darf) {
       const d = document.createElement('div'), be = document.createElement('button'), lo = document.createElement('button');
       d.className = 'reihe'; be.className = 'knopf rand'; lo.className = 'knopf rand gefahr';
       be.textContent = 'Route bearbeiten'; lo.textContent = 'Route löschen';
       be.onclick = () => {
-        rEntwurf = { fels: offen.id, id: route.id, name: route.name, grad: route.grad, art: route.art,
+        rEntwurf = { fels: offen.id, id: route.id, einzeln, name: route.name, grad: route.grad, art: route.art,
           linie: route.art === 'linie' ? structuredClone(route.zuege) : [], punkte: route.art === 'punkte' ? structuredClone(route.zuege[0]) : [] };
         location.hash = '#/route';
       };
       lo.onclick = async () => {
         if (!await frage('Route löschen?', `„${route.name}“ wird entfernt. Das Foto bleibt erhalten.`)) return;
-        await speichereRouten(offen.routen.filter(r => r.id !== route.id)); gewaehlt = null; zeigeRouten();
+        if (einzeln) await speichereEinzeln({ ...await db.eineRoute(route.id) || route, geloescht: true });
+        else await speichereRouten(offen.routen.filter(r => r.id !== route.id));
+        gewaehlt = null; zeigeRouten();
       };
       d.append(be, lo); li.append(d);
     }
@@ -368,6 +377,9 @@ function zeigeRouten() {
 async function speichereRouten(routen) {
   const neu = { ...await db.einer(offen.id), routen }; await db.aendern(neu); offen = neu; kt.abgleich();
 }
+async function speichereEinzeln(route) {
+  await db.aendereRoute(route); weitere = await holeWeitere(offen.id); kt.abgleich();
+}
 $('r-alle').onclick = () => { gewaehlt = gewaehlt === 'alle' ? null : 'alle'; zeigeRouten(); };
 $('r-grad').append(...GRADE.map(g => new Option(g, g)));
 
@@ -375,10 +387,10 @@ $('r-grad').append(...GRADE.map(g => new Option(g, g)));
 let rEntwurf = null;
 const rZuege = () => rEntwurf.art === 'linie' ? rEntwurf.linie : rEntwurf.punkte.length ? [rEntwurf.punkte] : [];
 $('r-neu').onclick = () => {
-  if (!rEntwurf || rEntwurf.id || rEntwurf.fels !== offen.id) rEntwurf = { fels: offen.id, id: null, name: '', grad: '', art: 'linie', linie: [], punkte: [] };
+  if (!rEntwurf || rEntwurf.id || rEntwurf.fels !== offen.id) rEntwurf = { fels: offen.id, id: null, einzeln: !!offen.fremd, name: '', grad: '', art: 'linie', linie: [], punkte: [] };
   location.hash = '#/route';
 };
-function rNr() { const l = offen.routen || [], i = l.findIndex(r => r.id === rEntwurf.id); return i < 0 ? l.length : i; }
+function rNr() { const l = alleRouten(), i = l.findIndex(e => e.route.id === rEntwurf.id); return i < 0 ? l.length : i; }
 function zeigeZeichnung() {
   const l = rEntwurf.art === 'linie', leer = !rZuege().length;
   $('r-linie').setAttribute('aria-pressed', l); $('r-punkte').setAttribute('aria-pressed', !l);
@@ -406,7 +418,14 @@ $('r-form').onsubmit = async e => {
   $('r-ok').disabled = true;
   const l = offen.routen || [], nr = rNr();
   const route = { id: rEntwurf.id || crypto.randomUUID(), name: rEntwurf.name.trim() || 'Route ' + (nr + 1), grad: rEntwurf.grad, art: rEntwurf.art, zuege: rZuege().filter(z => z.length > 1) };
-  try { await speichereRouten(rEntwurf.id ? l.map(r => r.id === route.id ? route : r) : [...l, route]); }
+  try {
+    if (rEntwurf.einzeln) {
+      // Wurde die Route inzwischen gelöscht, entsteht sie neu
+      const alt = rEntwurf.id && await db.eineRoute(rEntwurf.id);
+      if (!alt || alt.geloescht) route.id = crypto.randomUUID();
+      await speichereEinzeln({ ...(alt && !alt.geloescht ? alt : { fels: offen.id, von: kt.konto.uid, vonName: kt.konto.name.slice(0, 100), zeit: Date.now() }), ...route });
+    } else await speichereRouten(rEntwurf.id ? l.map(r => r.id === route.id ? route : r) : [...l, route]);
+  }
   catch (f) { console.error(f); $('r-ok').disabled = false; return melde('Speichern fehlgeschlagen. Ist auf dem Gerät noch Platz frei?'); }
   rEntwurf = null; geradeGespeichert = route.id; history.back(); melde('Route gespeichert.');
 };
@@ -465,12 +484,12 @@ async function zeigeKonto() {
   const k = kt.konto, da = !!k.uid, wartend = k.admin ? k.benutzer.filter(b => b.status === 'wartet').length : 0;
   $('konto-knopf').textContent = 'Konto' + (wartend ? ` (${wartend})` : '');
   if ($('konto').hidden) return;
-  const felsen = await db.alle(), z = kt.zaehle(felsen), n = felsen.filter(f => !f.fremd).length;
+  const felsen = await db.alle(), z = kt.zaehle(felsen, await db.alleRouten()), warten = [z.offen && `${z.offen} Felsen`, z.routen && `${z.routen} ${z.routen === 1 ? 'Route' : 'Routen'}`].filter(Boolean).join(' und '), n = felsen.filter(f => !f.fremd).length;
   $('k-bestand').hidden = !n; $('k-bestand').textContent = `${n === 1 ? 'Ein Felsen ist' : n + ' Felsen sind'} auf diesem Gerät gespeichert und nach Anmeldung und Freigabe wieder da.`;
   $('k-karte').hidden = gesperrt(); $('k-jetzt').textContent = gesperrt() ? 'Erneut prüfen' : 'Jetzt abgleichen';
   $('k-aus').hidden = da; $('k-an').hidden = !da; $('k-anmelden').disabled = !k.bereit;
   $('k-wer').textContent = k.name + (k.admin ? ' (Admin)' : ''); $('k-email').textContent = k.email;
-  $('k-status').textContent = TEXT[k.status] || (k.laeuft ? 'Abgleich läuft …' : (z.offen ? `${z.offen} Felsen warten auf das Hochladen. ` : 'Alles abgeglichen. ')
+  $('k-status').textContent = TEXT[k.status] || (k.laeuft ? 'Abgleich läuft …' : (warten ? `Noch nicht hochgeladen: ${warten}. ` : 'Alles abgeglichen. ')
     + (k.zuletzt ? 'Zuletzt: ' + datum(k.zuletzt) : navigator.onLine ? '' : 'Gerade kein Netz.'));
   $('k-fehler').textContent = k.fehler; $('k-fehler').hidden = !k.fehler;
   $('k-privat').hidden = !(kt.dabei() && z.privat); $('k-privat-text').textContent = `${z.privat} Felsen sind nur auf diesem Gerät.`;
@@ -484,7 +503,7 @@ async function zeigeKonto() {
       e.onclick = async () => { e.disabled = true; try { await tun(); } catch (f) { console.error(f); melde('Das hat nicht geklappt. Ist Internet da?'); } e.disabled = false; }; r.append(e); };
     if (b.status === 'frei') knopf('Zugang beenden', 'rand', () => kt.setzeStatus(b.uid, 'gesperrt'));
     else knopf('Freigeben', 'voll', () => kt.setzeStatus(b.uid, 'frei'));
-    knopf('Entfernen', 'rand gefahr', async () => { if (await frage('Benutzer entfernen?', `${b.name} verliert den Zugang und muss sich neu anmelden. Bereits geteilte Felsen bleiben, bis du sie löschst.`)) await kt.entferneBenutzer(b.uid); });
+    knopf('Entfernen', 'rand gefahr', async () => { if (await frage('Benutzer entfernen?', `${b.name} verliert den Zugang und muss sich neu anmelden. Bereits geteilte Felsen und Routen bleiben, bis du sie löschst.`)) await kt.entferneBenutzer(b.uid); });
     li.append(n, t, r); return li;
   }));
 }
@@ -502,7 +521,7 @@ async function neueDaten() {
   if (!$('liste').hidden) await zeigeListe();
   if (!$('detail').hidden && offen) {
     const f = await db.einer(offen.id);
-    if (f) { offen = f; zeigeRouten(); } else { melde('Dieser Felsen wurde entfernt.'); location.replace('#/'); }
+    if (f) { offen = f; weitere = await holeWeitere(f.id); zeigeRouten(); } else { melde('Dieser Felsen wurde entfernt.'); location.replace('#/'); }
   }
   zeigeKonto();
 }

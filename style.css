@@ -71,6 +71,7 @@ dialog { border:0; border-radius:14px; padding:20px; width:min(420px,calc(100vw 
 #r-liste li > button[aria-pressed=true] { background:#dfe9e2; }
 #r-liste i { flex:none; width:30px; height:30px; border-radius:50%; border:2px solid #000; display:grid; place-items:center; font-style:normal; font-weight:700; color:#000; }
 #r-liste b { flex:1; min-width:0; overflow-wrap:anywhere; }
+#r-liste small { display:block; font-weight:400; color:var(--leise); }
 #r-liste .reihe { padding:8px 0 14px; }
 #r-kopfzeile { display:flex; justify-content:space-between; padding:0 8px 6px 50px; margin-bottom:-16px; border-bottom:2px solid var(--wald); font-size:.9rem; font-weight:650; color:var(--leise); }
 #startseite { position:fixed; inset:0; z-index:6; background:var(--wald); color:#fff; display:flex; align-items:flex-end; justify-content:center; }

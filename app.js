@@ -1,0 +1,305 @@
+import * as maplibregl from './vendor/maplibre-gl.js';
+import exifr from './vendor/exifr.js';
+import qrcode from './vendor/qrcode.js';
+import * as db from './db.js';
+import { stil } from './kartenstil.js';
+import { KARTE, FOTO_MAX, APP_NAME } from './config.js';
+
+const $ = id => document.getElementById(id);
+const appUrl = new URL('./', location.href).href.split('#')[0];
+
+/* ---------- Kleine Helfer ---------- */
+let meldeZeit;
+function melde(text) {
+  $('meldung').textContent = text; $('meldung').hidden = false;
+  clearTimeout(meldeZeit); meldeZeit = setTimeout(() => $('meldung').hidden = true, 5000);
+}
+const koord = p => `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`;
+const datum = t => new Date(t).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
+const titel = f => f.name || 'Ohne Namen';
+const imGebiet = p => p.lon >= KARTE.bounds[0][0] && p.lon <= KARTE.bounds[1][0] && p.lat >= KARTE.bounds[0][1] && p.lat <= KARTE.bounds[1][1];
+const QUELLE = { exif: 'aus dem Foto gelesen', gps: 'Standort des Geräts', karte: 'auf der Karte gewählt' };
+
+// Bild-Adressen wieder freigeben, sobald ein Bild ersetzt wird
+const adressen = new Map();
+function zeigeBild(img, blob) {
+  if (adressen.has(img)) URL.revokeObjectURL(adressen.get(img));
+  const u = URL.createObjectURL(blob); adressen.set(img, u); img.src = u; return u;
+}
+function fuelleListe(ul, felsen) {
+  for (const i of ul.querySelectorAll('img')) { URL.revokeObjectURL(adressen.get(i)); adressen.delete(i); }
+  ul.replaceChildren(...felsen.map(f => {
+    const li = document.createElement('li'), a = document.createElement('a'), img = document.createElement('img'),
+      d = document.createElement('div'), b = document.createElement('b'), s = document.createElement('span');
+    a.href = '#/fels/' + f.id; img.alt = ''; zeigeBild(img, f.vorschau);
+    b.textContent = titel(f); s.textContent = datum(f.zeit) + (imGebiet(f) ? '' : ' · außerhalb der Karte');
+    d.append(b, s); a.append(img, d); li.append(a); return li;
+  }));
+}
+
+/* ---------- Karte ---------- */
+let karte, karteBereit = false, zielNachLaden;
+
+async function ladeKarte() {
+  const cache = await caches.open('fraju-karte');
+  let r = await cache.match(KARTE.url);
+  if (!r) {
+    $('laden').hidden = false; $('nochmal').hidden = true; $('ladebalken').value = 0;
+    $('ladetext').textContent = 'Karte wird für offline geladen …';
+    const netz = await fetch(KARTE.url);
+    if (!netz.ok) throw new Error('HTTP ' + netz.status);
+    const teile = []; let da = 0;
+    for (const leser = netz.body.getReader(); ;) {
+      const { done, value } = await leser.read(); if (done) break;
+      teile.push(value); da += value.length;
+      $('ladebalken').value = da / KARTE.bytes * 100;
+      $('ladetext').textContent = `Karte wird für offline geladen: ${(da / 1e6).toFixed(0)} von ${(KARTE.bytes / 1e6).toFixed(0)} MB`;
+    }
+    if (da !== KARTE.bytes) throw new Error('unvollständig');
+    const blob = new Blob(teile);
+    await cache.put(KARTE.url, new Response(blob));
+    for (const alt of await cache.keys()) if (!alt.url.endsWith(KARTE.url)) await cache.delete(alt);
+    r = new Response(blob);
+  }
+  $('laden').hidden = true;
+  return r.blob();
+}
+
+async function starteKarte() {
+  let blob;
+  try { blob = await ladeKarte(); }
+  catch (e) {
+    console.error(e);
+    $('ladetext').textContent = navigator.onLine ? 'Die Karte konnte nicht geladen werden.' : 'Kein Netz. Die Karte wird einmal mit Internet geladen, danach läuft sie offline.';
+    $('laden').hidden = false; $('nochmal').hidden = false; return;
+  }
+  const protokoll = new pmtiles.Protocol();
+  protokoll.add(new pmtiles.PMTiles({
+    getKey: () => 'karte',
+    getBytes: async (von, laenge) => ({ data: await blob.slice(von, von + laenge).arrayBuffer() }),
+  }));
+  maplibregl.addProtocol('pmtiles', protokoll.tile);
+  maplibregl.setWorkerUrl(new URL('vendor/maplibre-gl-worker.js', appUrl).href);
+  try {
+    karte = new maplibregl.Map({
+      container: 'karte', style: stil, center: KARTE.center, zoom: 10.5, maxZoom: 19, minZoom: 8,
+      maxBounds: [[KARTE.bounds[0][0] - .15, KARTE.bounds[0][1] - .1], [KARTE.bounds[1][0] + .15, KARTE.bounds[1][1] + .1]],
+      attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false,
+    });
+  } catch (e) {
+    console.error(e); $('laden').hidden = false; $('ladebalken').hidden = true;
+    $('ladetext').textContent = 'Dieses Gerät kann die Karte nicht darstellen (WebGL 2 fehlt). Fotos und Liste funktionieren trotzdem.'; return;
+  }
+  karte.touchZoomRotate.disableRotation();
+  karte.addControl(new maplibregl.AttributionControl({ compact: false }), 'bottom-right');
+  karte.addControl(new maplibregl.ScaleControl(), 'bottom-left');
+  karte.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+  const orten = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true });
+  orten.on('error', e => melde(gpsFehler(e)));
+  orten.on('outofmaxbounds', () => melde('Du bist gerade außerhalb des Kartengebiets.'));
+  karte.addControl(orten, 'top-right');
+  karte.on('error', e => console.error('Karte:', e.error));
+  karte.on('click', antippen);
+  karte.on('load', () => {
+    karteBereit = true; zeigePunkte();
+    if (zielNachLaden) { karte.jumpTo(zielNachLaden); zielNachLaden = null; }
+  });
+}
+
+function antippen(e) {
+  if (location.hash.startsWith('#/position')) return;
+  const { x, y } = e.point, r = 14;
+  const ids = [...new Set(karte.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers: ['meine-punkte'] }).map(f => f.properties.id))];
+  if (ids.length === 1) location.hash = '#/fels/' + ids[0];
+  else if (ids.length > 1) Promise.all(ids.map(db.einer)).then(fs => {
+    fuelleListe($('auswahl').querySelector('ul'), fs.filter(Boolean)); $('auswahl').showModal();
+  });
+}
+
+async function zeigePunkte() {
+  const felsen = await db.alle();
+  $('anzahl').textContent = felsen.length ? `(${felsen.length})` : '';
+  if (karteBereit) karte.getSource('meine').setData({
+    type: 'FeatureCollection',
+    features: felsen.map(f => ({ type: 'Feature', properties: { id: f.id, name: f.name }, geometry: { type: 'Point', coordinates: [f.lon, f.lat] } })),
+  });
+}
+function springe(p, zoom = 16) {
+  if (!imGebiet(p)) return melde('Der Punkt liegt außerhalb des Kartengebiets.');
+  const ziel = { center: [p.lon, p.lat], zoom };
+  if (karteBereit) karte.jumpTo(ziel); else zielNachLaden = ziel;
+}
+
+/* ---------- Standort ---------- */
+const gpsFehler = e => e.code === 1 ? 'Kein Zugriff auf den Standort. Bitte in den Browser-Einstellungen erlauben.' : 'Der Standort wurde nicht gefunden.';
+let gpsStopp = () => {};
+// Misst bis zu 30 s und meldet jede genauere Position; endet früher bei 8 m oder besser.
+function messe(treffer, fehler) {
+  gpsStopp();
+  if (!navigator.geolocation) return fehler({ code: 2 });
+  let beste = null, watch, uhr;
+  const stopp = () => { navigator.geolocation.clearWatch(watch); clearTimeout(uhr); };
+  watch = navigator.geolocation.watchPosition(({ coords: c }) => {
+    if (beste && c.accuracy >= beste.genau) return;
+    beste = { lat: c.latitude, lon: c.longitude, genau: Math.round(c.accuracy), quelle: 'gps' };
+    treffer(beste); if (c.accuracy <= 8) stopp();
+  }, e => { if (!beste) { stopp(); fehler(e); } }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 30000 });
+  uhr = setTimeout(stopp, 30000);
+  gpsStopp = stopp;
+}
+
+/* ---------- Foto übernehmen ---------- */
+async function verkleinere(bild, max, guete) {
+  const s = Math.min(1, max / Math.max(bild.width, bild.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bild.width * s); c.height = Math.round(bild.height * s);
+  c.getContext('2d').drawImage(bild, 0, 0, c.width, c.height);
+  return new Promise((ok, err) => c.toBlob(b => b ? ok(b) : err(new Error('Bild')), 'image/jpeg', guete));
+}
+async function leseExif(datei) {
+  const aus = {};
+  try {
+    const g = await exifr.gps(datei);
+    // Entfernte GPS-Daten erscheinen je nach Gerät als leer, NaN oder 0/0
+    if (g && Number.isFinite(g.latitude) && Number.isFinite(g.longitude) && (g.latitude || g.longitude))
+      aus.pos = { lat: g.latitude, lon: g.longitude, genau: null, quelle: 'exif' };
+    const t = await exifr.parse(datei, ['DateTimeOriginal']);
+    if (t?.DateTimeOriginal instanceof Date && !isNaN(t.DateTimeOriginal)) aus.zeit = t.DateTimeOriginal.getTime();
+  } catch { /* Bild ohne lesbare Metadaten */ }
+  return aus;
+}
+
+let entwurf = null, sucht = false;
+async function nimmFoto(datei, vonKamera) {
+  if (!datei) return;
+  let bild;
+  try { bild = await createImageBitmap(datei); }
+  catch { gpsStopp(); return melde('Diese Datei lässt sich nicht als Foto öffnen. Bitte JPG, PNG oder WebP verwenden.'); }
+  const exif = await leseExif(datei);
+  entwurf = {
+    id: crypto.randomUUID(), name: '', notiz: '', zeit: exif.zeit || (vonKamera ? Date.now() : datei.lastModified || Date.now()),
+    foto: await verkleinere(bild, FOTO_MAX, .86), vorschau: await verkleinere(bild, 240, .8), pos: exif.pos || null,
+  };
+  bild.close();
+  // Neue Fotos bekommen den Gerätestandort. Hochgeladene können woanders entstanden sein, deshalb dort nie automatisch.
+  if (vonKamera) sucheStandort(); else sucht = false;
+  location.hash = '#/neu';
+}
+function sucheStandort() {
+  const fuer = entwurf; sucht = true; zeigePosition();
+  messe(p => { if (entwurf === fuer) { fuer.pos = p; sucht = false; zeigePosition(); } },
+    e => { if (entwurf === fuer) { sucht = false; zeigePosition(); melde(gpsFehler(e)); } });
+}
+function zeigePosition() {
+  if (!entwurf) return;
+  const p = entwurf.pos;
+  $('pos-text').textContent = sucht ? 'Standort wird gesucht …'
+    : !p ? 'Im Foto sind keine GPS-Daten. Bitte Standort übernehmen oder auf der Karte wählen.'
+    : `${koord(p)} (${QUELLE[p.quelle]}${p.genau ? `, auf ${p.genau} m genau` : ''})${imGebiet(p) ? '' : '. Liegt außerhalb der Karte.'}`;
+  $('form-ok').disabled = !p;
+}
+function zeigeFormular() {
+  $('form-titel').textContent = entwurf.bestehend ? 'Felsen bearbeiten' : 'Neuer Felsen';
+  zeigeBild($('form-bild'), entwurf.foto);
+  $('f-name').value = entwurf.name; $('f-notiz').value = entwurf.notiz; zeigePosition();
+}
+$('f-name').oninput = e => { if (entwurf) entwurf.name = e.target.value; };
+$('f-notiz').oninput = e => { if (entwurf) entwurf.notiz = e.target.value; };
+
+$('aufnehmen').onclick = () => $('in-kamera').click();
+$('hochladen').onclick = () => $('in-datei').click();
+for (const [id, kamera] of [['in-kamera', true], ['in-datei', false]])
+  $(id).onchange = async e => {
+    const d = e.target.files[0]; e.target.value = '';
+    try { await nimmFoto(d, kamera); } catch (f) { console.error(f); melde('Das Foto konnte nicht verarbeitet werden.'); }
+  };
+$('pos-gps').onclick = sucheStandort;
+$('pos-karte').onclick = () => {
+  if (!karteBereit) return melde('Die Karte ist noch nicht geladen.');
+  gpsStopp(); sucht = false; location.hash = '#/position';
+};
+$('waehlen-ab').onclick = () => history.back();
+$('waehlen-ok').onclick = () => {
+  const m = karte.getCenter(); entwurf.pos = { lat: m.lat, lon: m.lng, genau: null, quelle: 'karte' }; history.back();
+};
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  if (!entwurf?.pos) return;
+  gpsStopp(); $('form-ok').disabled = true;
+  const { pos, bestehend, ...rest } = entwurf;
+  const fels = { ...rest, ...pos, name: rest.name.trim(), notiz: rest.notiz.trim() };
+  try { await db.speichern(fels); }
+  catch (f) { console.error(f); $('form-ok').disabled = false; return melde('Speichern fehlgeschlagen. Ist auf dem Gerät noch Platz frei?'); }
+  entwurf = null;
+  navigator.storage?.persist?.();   // bittet den Browser, die Daten nicht automatisch zu löschen
+  await zeigePunkte();
+  if (bestehend) history.back();
+  else { location.replace('#/'); if (imGebiet(fels)) springe(fels); melde(imGebiet(fels) ? 'Gespeichert.' : 'Gespeichert. Der Punkt liegt außerhalb der Karte, du findest ihn in der Liste.'); }
+};
+
+/* ---------- Detailseite ---------- */
+let offen = null;
+async function zeigeDetail(id) {
+  const f = offen = await db.einer(id);
+  if (!f) { melde('Dieser Felsen ist nicht mehr gespeichert.'); return location.replace('#/'); }
+  $('d-name').textContent = titel(f); $('d-notiz').textContent = f.notiz;
+  $('d-link').href = zeigeBild($('d-bild'), f.foto); $('d-bild').alt = 'Foto: ' + titel(f);
+  $('d-pos').textContent = koord(f) + (f.genau ? ` (auf ${f.genau} m genau)` : '');
+  $('d-quelle').textContent = QUELLE[f.quelle]; $('d-datum').textContent = datum(f.zeit);
+  $('d-navi').href = `geo:${f.lat},${f.lon}?q=${f.lat},${f.lon}(${encodeURIComponent(titel(f))})`;
+}
+$('d-karte').onclick = () => { const f = offen; location.hash = '#/'; springe(f); };
+$('d-aendern').onclick = () => {
+  const { lat, lon, genau, quelle, ...rest } = offen;
+  entwurf = { ...rest, pos: { lat, lon, genau, quelle }, bestehend: true }; sucht = false; location.hash = '#/neu';
+};
+$('d-loeschen').onclick = () => { $('sicher').returnValue = ''; $('sicher').showModal(); };
+$('sicher').onclose = async () => {
+  if ($('sicher').returnValue !== 'ja') return;
+  await db.loeschen(offen.id); await zeigePunkte(); history.back(); melde('Gelöscht.');
+};
+
+/* ---------- Teilen und Installieren ---------- */
+function zeigeTeilen() {
+  const q = qrcode(0, 'M'); q.addData(appUrl); q.make();
+  $('qr').innerHTML = q.createSvgTag({ cellSize: 8, margin: 32, scalable: true });
+  $('link').textContent = appUrl;
+  $('lokal').hidden = !['localhost', '127.0.0.1'].includes(location.hostname);
+  $('link-teilen').hidden = !navigator.share;
+}
+$('link-teilen').onclick = () => navigator.share({ title: APP_NAME, url: appUrl }).catch(() => {});
+$('link-kopieren').onclick = () => navigator.clipboard.writeText(appUrl).then(() => melde('Link kopiert.'), () => melde('Kopieren nicht möglich.'));
+let installFrage;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installFrage = e; $('installieren').hidden = false; $('install-hilfe').hidden = true; });
+$('installieren').onclick = async () => { installFrage.prompt(); await installFrage.userChoice; $('installieren').hidden = true; $('install-hilfe').hidden = false; };
+addEventListener('appinstalled', () => { $('installieren').hidden = true; $('install-hilfe').hidden = false; $('install-hilfe').textContent = 'Die App ist auf diesem Gerät installiert.'; });
+if (matchMedia('(display-mode: standalone)').matches) $('install-hilfe').textContent = 'Die App ist auf diesem Gerät installiert.';
+
+/* ---------- Seiten (die Zurück-Taste von Android funktioniert dadurch) ---------- */
+async function zeigeSeite() {
+  const [, seite = '', id] = location.hash.split('/');
+  if ((seite === 'neu' || seite === 'position') && !entwurf) return location.replace('#/');
+  if (seite === 'position' && !karteBereit) return location.replace('#/neu');
+  $('auswahl').close();
+  if (seite === 'neu') zeigeFormular();
+  if (seite === 'fels') await zeigeDetail(id);
+  if (seite === 'liste') {
+    const f = (await db.alle()).sort((a, b) => b.zeit - a.zeit); fuelleListe($('eintraege'), f); $('leer').hidden = f.length > 0;
+  }
+  if (seite === 'teilen') zeigeTeilen();
+  if (seite !== 'neu' && seite !== 'position') { gpsStopp(); entwurf = null; }
+  for (const [el, n] of [['formular', 'neu'], ['detail', 'fels'], ['liste', 'liste'], ['teilen', 'teilen']]) {
+    $(el).hidden = seite !== n; if (seite === n) $(el).scrollTop = 0;
+  }
+  const waehlt = seite === 'position';
+  $('fadenkreuz').hidden = $('waehlen').hidden = !waehlt; $('aktionen').hidden = waehlt;
+  if (waehlt && entwurf.pos && imGebiet(entwurf.pos)) springe(entwurf.pos);
+}
+for (const z of document.querySelectorAll('.zurueck')) z.onclick = () => history.length > 1 ? history.back() : location.replace('#/');
+addEventListener('hashchange', zeigeSeite);
+
+$('nochmal').onclick = starteKarte;
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.error('Offline-Speicher:', e));
+zeigePunkte().catch(e => { console.error(e); melde('Der Speicher dieses Browsers ist nicht verfügbar (privater Modus?).'); });
+zeigeSeite();
+starteKarte();

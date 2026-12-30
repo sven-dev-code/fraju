@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1d3a2d">
+<title>Fraju</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="start">
+  <header>
+    <h1>Fraju</h1>
+    <a class="knopf hell" href="#/liste">Liste <span id="anzahl"></span></a>
+    <a class="knopf hell" href="#/teilen">Teilen</a>
+  </header>
+  <div id="kartenrahmen">
+    <div id="karte"></div>
+    <div id="laden" hidden>
+      <p id="ladetext" role="status">Karte wird für offline geladen …</p>
+      <progress id="ladebalken" max="100" value="0"></progress>
+      <button id="nochmal" class="knopf voll" hidden>Erneut versuchen</button>
+    </div>
+    <div id="fadenkreuz" hidden aria-hidden="true"></div>
+  </div>
+  <footer id="aktionen">
+    <button class="knopf signal" id="aufnehmen">Foto aufnehmen</button>
+    <button class="knopf hell" id="hochladen">Foto hochladen</button>
+  </footer>
+  <footer id="waehlen" hidden>
+    <p>Karte verschieben, bis das Kreuz auf dem Felsen liegt.</p>
+    <button class="knopf hell" id="waehlen-ab">Abbrechen</button>
+    <button class="knopf signal" id="waehlen-ok">Hier setzen</button>
+  </footer>
+</main>
+
+<section id="formular" class="seite" hidden>
+  <header><button class="knopf hell zurueck">Zurück</button><h2 id="form-titel">Neuer Felsen</h2></header>
+  <form id="form" class="inhalt">
+    <img id="form-bild" alt="Vorschau des Fotos">
+    <fieldset>
+      <legend>Position</legend>
+      <p id="pos-text" role="status"></p>
+      <div class="reihe">
+        <button type="button" class="knopf rand" id="pos-gps">Mein Standort</button>
+        <button type="button" class="knopf rand" id="pos-karte">Auf Karte wählen</button>
+      </div>
+    </fieldset>
+    <label>Name <input id="f-name" maxlength="80" autocomplete="off" placeholder="z. B. Block am Waldrand"></label>
+    <label>Notiz <textarea id="f-notiz" rows="3" maxlength="2000" placeholder="Zustieg, Schwierigkeit, Absprung …"></textarea></label>
+    <button class="knopf voll" id="form-ok">Speichern</button>
+  </form>
+</section>
+
+<section id="detail" class="seite" hidden>
+  <header><button class="knopf hell zurueck">Zurück</button><h2 id="d-name"></h2></header>
+  <div class="inhalt">
+    <a id="d-link" target="_blank"><img id="d-bild" alt=""></a>
+    <p id="d-notiz"></p>
+    <dl><dt>Position</dt><dd id="d-pos"></dd><dt>Herkunft</dt><dd id="d-quelle"></dd><dt>Datum</dt><dd id="d-datum"></dd></dl>
+    <div class="reihe">
+      <button class="knopf voll" id="d-karte">Auf Karte zeigen</button>
+      <a class="knopf rand" id="d-navi">In Karten-App öffnen</a>
+    </div>
+    <div class="reihe">
+      <button class="knopf rand" id="d-aendern">Bearbeiten</button>
+      <button class="knopf rand gefahr" id="d-loeschen">Löschen</button>
+    </div>
+  </div>
+</section>
+
+<section id="liste" class="seite" hidden>
+  <header><button class="knopf hell zurueck">Zurück</button><h2>Meine Felsen</h2></header>
+  <div class="inhalt">
+    <p id="leer" hidden>Noch keine Felsen gespeichert. Nimm auf der Karte ein Foto auf oder lade eines hoch.</p>
+    <ul id="eintraege" class="eintraege"></ul>
+  </div>
+</section>
+
+<section id="teilen" class="seite" hidden>
+  <header><button class="knopf hell zurueck">Zurück</button><h2>App teilen</h2></header>
+  <div class="inhalt">
+    <p>Mit der Handykamera scannen, Link öffnen, installieren.</p>
+    <div id="qr" role="img" aria-label="QR-Code mit dem Link zur App"></div>
+    <p id="link"></p>
+    <p id="lokal" class="hinweis" hidden>Diese Adresse gilt nur auf diesem Gerät. Zum Teilen muss die App erst ins Internet gestellt werden.</p>
+    <div class="reihe">
+      <button class="knopf voll" id="link-teilen">Link teilen</button>
+      <button class="knopf rand" id="link-kopieren">Link kopieren</button>
+    </div>
+    <h3>Auf diesem Gerät installieren</h3>
+    <button class="knopf voll" id="installieren" hidden>App installieren</button>
+    <p id="install-hilfe">In Chrome oben rechts das Menü öffnen und „Zum Startbildschirm hinzufügen“ oder „App installieren“ wählen.</p>
+    <h3>Deine Fotos</h3>
+    <p>Fotos und Positionen liegen nur auf diesem Gerät. Beim Teilen der App werden sie nicht mitgeschickt. Wer die Browserdaten löscht oder die App samt Daten entfernt, verliert sie.</p>
+    <h3>Kartendaten</h3>
+    <p>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL), <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps Foundation</a>. Stand: Dezember 2026. Dunkle Punkte sind in OpenStreetMap als Kletterfels eingetragen. Ob ein Fels gesperrt ist, zeigt die Karte nicht.</p>
+    <p><a href="vendor/LICENSES.txt">Lizenzen der verwendeten Bibliotheken</a></p>
+  </div>
+</section>
+
+<dialog id="auswahl"><h2>Mehrere Felsen hier</h2><ul class="eintraege"></ul><form method="dialog"><button class="knopf rand">Schließen</button></form></dialog>
+<dialog id="sicher"><h2>Felsen löschen?</h2><p>Foto und Position werden von diesem Gerät entfernt. Das lässt sich nicht rückgängig machen.</p><form method="dialog" class="reihe"><button class="knopf rand" value="nein">Behalten</button><button class="knopf gefahr-voll" value="ja">Löschen</button></form></dialog>
+<div id="meldung" role="status" hidden></div>
+
+<input type="file" id="in-kamera" accept="image/*" capture="environment" hidden>
+<!-- Absichtlich ohne accept: mit "image/*" öffnet Android die Fotoauswahl, und die entfernt die GPS-Daten aus dem Bild. -->
+<input type="file" id="in-datei" hidden>
+
+<script src="vendor/pmtiles.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

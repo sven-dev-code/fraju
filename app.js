@@ -5,6 +5,8 @@ import * as db from './db.js';
 import { stil } from './kartenstil.js';
 import * as speicher from './kartenspeicher.js';
 import { REGIONEN } from './karten.js';
+import * as kt from './konto.js';
+import { verkleinere } from './bild.js';
 import { zeichne, zeichenflaeche, farbe, GRADE } from './routen.js';
 import { BAYERN, START, PFLICHT, FOTO_MAX, APP_NAME } from './config.js';
 
@@ -36,7 +38,7 @@ function fuelleListe(ul, felsen) {
     const li = document.createElement('li'), a = document.createElement('a'), img = document.createElement('img'),
       d = document.createElement('div'), b = document.createElement('b'), s = document.createElement('span');
     a.href = '#/fels/' + f.id; img.alt = ''; zeigeBild(img, f.vorschau);
-    b.textContent = titel(f); s.textContent = datum(f.zeit) + (imGebiet(f) ? '' : ' · außerhalb der Karte');
+    b.textContent = titel(f); s.textContent = datum(f.zeit) + (f.fremd ? ' · von ' + f.vonName : '') + (f.privat && kt.dabei() ? ' · nur auf diesem Gerät' : '') + (imGebiet(f) ? '' : ' · außerhalb der Karte');
     d.append(b, s); a.append(img, d); li.append(a); return li;
   }));
 }
@@ -170,7 +172,7 @@ async function zeigePunkte() {
   $('anzahl').textContent = felsen.length ? `(${felsen.length})` : '';
   if (karteBereit) karte.getSource('meine').setData({
     type: 'FeatureCollection',
-    features: felsen.map(f => ({ type: 'Feature', properties: { id: f.id, name: f.name }, geometry: { type: 'Point', coordinates: [f.lon, f.lat] } })),
+    features: felsen.map(f => ({ type: 'Feature', properties: { id: f.id, name: f.name, fremd: !!f.fremd }, geometry: { type: 'Point', coordinates: [f.lon, f.lat] } })),
   });
 }
 function springe(p, zoom = 16) {
@@ -198,13 +200,6 @@ function messe(treffer, fehler) {
 }
 
 /* ---------- Foto übernehmen ---------- */
-async function verkleinere(bild, max, guete) {
-  const s = Math.min(1, max / Math.max(bild.width, bild.height));
-  const c = document.createElement('canvas');
-  c.width = Math.round(bild.width * s); c.height = Math.round(bild.height * s);
-  c.getContext('2d').drawImage(bild, 0, 0, c.width, c.height);
-  return new Promise((ok, err) => c.toBlob(b => b ? ok(b) : err(new Error('Bild')), 'image/jpeg', guete));
-}
 async function leseExif(datei) {
   const aus = {};
   try {
@@ -250,6 +245,7 @@ function zeigePosition() {
 function zeigeFormular() {
   $('form-titel').textContent = entwurf.bestehend ? 'Felsen bearbeiten' : 'Neuer Felsen';
   zeigeBild($('form-bild'), entwurf.foto);
+  $('teilen-feld').hidden = !kt.dabei() || !!entwurf.fremd; $('f-teilen').checked = !entwurf.privat;
   $('f-name').value = entwurf.name; $('f-notiz').value = entwurf.notiz; zeigePosition();
 }
 $('f-name').oninput = e => { if (entwurf) entwurf.name = e.target.value; };
@@ -277,11 +273,15 @@ $('form').onsubmit = async e => {
   gpsStopp(); $('form-ok').disabled = true;
   const { pos, bestehend, ...rest } = entwurf;
   const fels = { ...rest, ...pos, name: rest.name.trim(), notiz: rest.notiz.trim() };
-  try { await db.speichern(fels); }
+  if (!$('teilen-feld').hidden) {
+    fels.privat = !$('f-teilen').checked;
+    if (fels.privat && fels.hoch) { await db.merkeLoeschung(fels); fels.hoch = 0; fels.fotoHoch = false; }
+  }
+  try { await db.aendern(fels); }
   catch (f) { console.error(f); $('form-ok').disabled = false; return melde('Speichern fehlgeschlagen. Ist auf dem Gerät noch Platz frei?'); }
   entwurf = null;
   navigator.storage?.persist?.();   // bittet den Browser, die Daten nicht automatisch zu löschen
-  await zeigePunkte();
+  await zeigePunkte(); kt.abgleich();
   if (bestehend) history.back();
   else { location.replace('#/'); if (imGebiet(fels)) springe(fels); melde(imGebiet(fels) ? 'Gespeichert.' : 'Gespeichert. Der Punkt liegt außerhalb der Karte, du findest ihn in der Liste.'); }
 };
@@ -298,7 +298,9 @@ async function zeigeDetail(id) {
   const f = offen = await db.einer(id);
   if (!f) { melde('Dieser Felsen ist nicht mehr gespeichert.'); return location.replace('#/'); }
   gewaehlt = geradeGespeichert; geradeGespeichert = null;
-  $('d-name').textContent = titel(f); $('d-notiz').textContent = f.notiz; $('d-datum').textContent = datum(f.zeit);
+  const darf = kt.darfAendern(f);
+  for (const k of ['r-neu', 'd-aendern', 'd-loeschen']) $(k).hidden = !darf;
+  $('d-name').textContent = titel(f); $('d-notiz').textContent = f.notiz; $('d-datum').textContent = datum(f.zeit) + (f.fremd ? ' · von ' + f.vonName : '');
   $('d-bild').alt = 'Foto: ' + titel(f);
   $('d-navi').href = `geo:${f.lat},${f.lon}?q=${f.lat},${f.lon}(${encodeURIComponent(titel(f))})`;
   await zeigeFoto($('d-bild'), f.foto); zeigeRouten();
@@ -318,7 +320,7 @@ function zeigeRouten() {
     k.append(i, b, g); k.setAttribute('aria-pressed', an);
     k.onclick = () => { gewaehlt = an ? null : route.id; zeigeRouten(); if (gewaehlt) $('d-bild').scrollIntoView({ block: 'nearest' }); };
     li.append(k);
-    if (an) {
+    if (an && kt.darfAendern(offen)) {
       const d = document.createElement('div'), be = document.createElement('button'), lo = document.createElement('button');
       d.className = 'reihe'; be.className = 'knopf rand'; lo.className = 'knopf rand gefahr';
       be.textContent = 'Route bearbeiten'; lo.textContent = 'Route löschen';
@@ -337,7 +339,7 @@ function zeigeRouten() {
   }));
 }
 async function speichereRouten(routen) {
-  const neu = { ...offen, routen }; await db.speichern(neu); offen = neu;
+  const neu = { ...await db.einer(offen.id), routen }; await db.aendern(neu); offen = neu; kt.abgleich();
 }
 $('r-alle').onclick = () => { gewaehlt = gewaehlt === 'alle' ? null : 'alle'; zeigeRouten(); };
 $('r-grad').append(...GRADE.map(g => new Option(g, g)));
@@ -393,8 +395,9 @@ function frage(ueberschrift, text) {
   return new Promise(ok => $('sicher').addEventListener('close', () => ok($('sicher').returnValue === 'ja'), { once: true }));
 }
 $('d-loeschen').onclick = async () => {
-  if (!await frage('Felsen löschen?', 'Foto, Position und Routen werden von diesem Gerät entfernt. Das lässt sich nicht rückgängig machen.')) return;
-  await db.loeschen(offen.id); await zeigePunkte(); history.back(); melde('Gelöscht.');
+  if (!await frage('Felsen löschen?', offen.hoch ? 'Foto, Position und Routen werden für alle Benutzer entfernt. Das lässt sich nicht rückgängig machen.' : 'Foto, Position und Routen werden von diesem Gerät entfernt. Das lässt sich nicht rückgängig machen.')) return;
+  const f = await db.einer(offen.id) || offen;
+  await db.merkeLoeschung(f); await db.loeschen(f.id); await zeigePunkte(); kt.abgleich(); history.back(); melde('Gelöscht.');
 };
 
 /* ---------- Teilen und Installieren ---------- */
@@ -413,7 +416,59 @@ $('installieren').onclick = async () => { installFrage.prompt(); await installFr
 addEventListener('appinstalled', () => { $('installieren').hidden = true; $('install-hilfe').hidden = false; $('install-hilfe').textContent = 'Die App ist auf diesem Gerät installiert.'; });
 if (matchMedia('(display-mode: standalone)').matches) $('install-hilfe').textContent = 'Die App ist auf diesem Gerät installiert.';
 
+/* ---------- Konto ---------- */
+const TEXT = { pruefen: 'Dein Zugang wird geprüft …', wartet: 'Wartet auf Freigabe. Sobald der Admin dich freigibt, siehst du hier die geteilten Felsen.',
+  gesperrt: 'Dein Zugang wurde beendet. Deine eigenen Felsen bleiben auf diesem Gerät.' };
+async function zeigeKonto() {
+  if (!kt.verfuegbar) return;
+  const k = kt.konto, da = !!k.uid, wartend = k.admin ? k.benutzer.filter(b => b.status === 'wartet').length : 0;
+  $('konto-knopf').textContent = 'Konto' + (wartend ? ` (${wartend})` : '');
+  $('start-konto').hidden = da;
+  if ($('konto').hidden) return;
+  const z = kt.zaehle(await db.alle());
+  $('k-aus').hidden = da; $('k-an').hidden = !da; $('k-anmelden').disabled = !k.bereit;
+  $('k-wer').textContent = k.name + (k.admin ? ' (Admin)' : ''); $('k-email').textContent = k.email;
+  $('k-status').textContent = TEXT[k.status] || (k.laeuft ? 'Abgleich läuft …' : (z.offen ? `${z.offen} Felsen warten auf das Hochladen. ` : 'Alles abgeglichen. ')
+    + (k.zuletzt ? 'Zuletzt: ' + datum(k.zuletzt) : navigator.onLine ? '' : 'Gerade kein Netz.'));
+  $('k-fehler').textContent = k.fehler; $('k-fehler').hidden = !k.fehler;
+  $('k-privat').hidden = !(kt.dabei() && z.privat); $('k-privat-text').textContent = `${z.privat} Felsen sind nur auf diesem Gerät.`;
+  $('k-jetzt').disabled = k.laeuft;
+  $('k-admin').hidden = !k.admin; $('k-niemand').hidden = k.benutzer.length > 0;
+  const rang = { wartet: 0, frei: 1, gesperrt: 2 }, wort = { wartet: 'wartet auf Freigabe', frei: 'freigegeben', gesperrt: 'Zugang beendet' };
+  $('k-benutzer').replaceChildren(...[...k.benutzer].sort((a, b) => rang[a.status] - rang[b.status] || a.name.localeCompare(b.name)).map(b => {
+    const li = document.createElement('li'), n = document.createElement('b'), t = document.createElement('span'), r = document.createElement('div');
+    n.textContent = b.name; t.textContent = `${b.email} · ${wort[b.status] || ''}`; r.className = 'reihe';
+    const knopf = (text, art, tun) => { const e = document.createElement('button'); e.className = 'knopf ' + art; e.textContent = text; e.setAttribute('aria-label', `${text}: ${b.name}`);
+      e.onclick = async () => { e.disabled = true; try { await tun(); } catch (f) { console.error(f); melde('Das hat nicht geklappt. Ist Internet da?'); } e.disabled = false; }; r.append(e); };
+    if (b.status === 'frei') knopf('Zugang beenden', 'rand', () => kt.setzeStatus(b.uid, 'gesperrt'));
+    else knopf('Freigeben', 'voll', () => kt.setzeStatus(b.uid, 'frei'));
+    knopf('Entfernen', 'rand gefahr', async () => { if (await frage('Benutzer entfernen?', `${b.name} verliert den Zugang und muss sich neu anmelden. Bereits geteilte Felsen bleiben, bis du sie löschst.`)) await kt.entferneBenutzer(b.uid); });
+    li.append(n, t, r); return li;
+  }));
+}
+$('k-anmelden').onclick = () => kt.anmelden().catch(e => {
+  if (!['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(e.code)) { console.error(e); melde(e.code === 'auth/popup-blocked' ? 'Der Browser hat das Anmeldefenster blockiert. Bitte Pop-ups erlauben.' : 'Die Anmeldung hat nicht geklappt. Ist Internet da?'); }
+});
+$('k-abmelden').onclick = async () => { if (await frage('Abmelden?', 'Felsen anderer Benutzer verschwinden von diesem Gerät. Deine eigenen bleiben.')) kt.abmelden(); };
+$('k-jetzt').onclick = () => navigator.onLine ? kt.abgleich() : melde('Gerade kein Netz. Die App gleicht später ab.');
+$('k-teilen').onclick = async () => {
+  for (const f of await db.alle()) if (f.privat && !f.fremd) await db.aendern({ ...f, privat: false });
+  zeigeKonto(); kt.abgleich();
+};
+async function neueDaten() {
+  await zeigePunkte();
+  if (!$('liste').hidden) await zeigeListe();
+  if (!$('detail').hidden && offen) {
+    const f = await db.einer(offen.id);
+    if (f) { offen = f; zeigeRouten(); } else { melde('Dieser Felsen wurde entfernt.'); location.replace('#/'); }
+  }
+  zeigeKonto();
+}
+
 /* ---------- Seiten (die Zurück-Taste von Android funktioniert dadurch) ---------- */
+async function zeigeListe() {
+  const f = (await db.alle()).sort((a, b) => b.zeit - a.zeit); fuelleListe($('eintraege'), f); $('leer').hidden = f.length > 0;
+}
 async function zeigeSeite() {
   // Ohne # startet die App auf der Startseite, #/ ist die Karte
   $('startseite').hidden = location.hash !== '';
@@ -426,23 +481,28 @@ async function zeigeSeite() {
   if (seite === 'fels') await zeigeDetail(id);
   if (seite === 'route') await zeigeRoutenSeite();
   if (seite === 'liste') {
-    const f = (await db.alle()).sort((a, b) => b.zeit - a.zeit); fuelleListe($('eintraege'), f); $('leer').hidden = f.length > 0;
+    await zeigeListe();
   }
   if (seite === 'teilen') zeigeTeilen();
   if (seite === 'karten') zeigeKarten();
   if (seite !== 'neu' && seite !== 'position') { gpsStopp(); entwurf = null; }
-  for (const [el, n] of [['formular', 'neu'], ['detail', 'fels'], ['route', 'route'], ['liste', 'liste'], ['karten', 'karten'], ['teilen', 'teilen']]) {
+  for (const [el, n] of [['formular', 'neu'], ['detail', 'fels'], ['route', 'route'], ['liste', 'liste'], ['karten', 'karten'], ['teilen', 'teilen'], ['konto', 'konto']]) {
     $(el).hidden = seite !== n; if (seite === n) $(el).scrollTop = 0;
   }
+  if (seite === 'konto') { if (!kt.verfuegbar) return location.replace('#/'); kt.lade(); zeigeKonto(); }
   const waehlt = seite === 'position';
   $('fadenkreuz').hidden = $('waehlen').hidden = !waehlt; $('aktionen').hidden = waehlt;
   if (waehlt && entwurf.pos && imGebiet(entwurf.pos)) springe(entwurf.pos);
 }
 for (const z of document.querySelectorAll('.zurueck')) z.onclick = () => history.length > 1 ? history.back() : location.replace('#/');
 addEventListener('hashchange', zeigeSeite);
+addEventListener('fraju-blockiert', () => melde('Bitte schließe andere offene Fenster der App.'));
 
 $('nochmal').onclick = () => PFLICHT.forEach(ladeRegion);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.error('Offline-Speicher:', e));
 zeigePunkte().catch(e => { console.error(e); melde('Der Speicher dieses Browsers ist nicht verfügbar (privater Modus?).'); });
+$('konto-knopf').hidden = $('start-konto').hidden = !kt.verfuegbar;
+kt.start(zeigeKonto, neueDaten);
+zeigeKonto();
 zeigeSeite();
 bereiteKarten().catch(e => { console.error(e); melde('Der Kartenspeicher dieses Browsers ist nicht verfügbar.'); });

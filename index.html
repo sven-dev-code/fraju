@@ -19,12 +19,14 @@
     <p>Bouldern in der Fränkischen Schweiz und in ganz Bayern</p>
     <a class="knopf signal" href="#/">Zur Karte</a>
     <a class="knopf glas" href="#/liste">Meine Felsen</a>
+    <a id="start-konto" href="#/konto" hidden>Anmelden und Felsen teilen</a>
   </div>
 </section>
 
 <main id="start">
   <header>
     <h1>Fraju</h1>
+    <a class="knopf hell" href="#/konto" id="konto-knopf" hidden>Konto</a>
     <a class="knopf hell" href="#/karten">Karten</a>
     <a class="knopf hell" href="#/liste">Liste <span id="anzahl"></span></a>
     <a class="knopf hell" href="#/teilen">Teilen</a>
@@ -64,6 +66,7 @@
     </fieldset>
     <label>Name <input id="f-name" maxlength="80" autocomplete="off" placeholder="z. B. Block am Waldrand"></label>
     <label>Notiz <textarea id="f-notiz" rows="3" maxlength="2000" placeholder="Zustieg, Schwierigkeit, Absprung …"></textarea></label>
+    <label id="teilen-feld" class="haken" hidden><input type="checkbox" id="f-teilen"> Mit allen freigegebenen Benutzern teilen</label>
     <button class="knopf voll" id="form-ok">Speichern</button>
   </form>
 </section>
@@ -110,7 +113,7 @@
 </section>
 
 <section id="liste" class="seite" hidden>
-  <header><button class="knopf hell zurueck">Zurück</button><h2>Meine Felsen</h2></header>
+  <header><button class="knopf hell zurueck">Zurück</button><h2>Felsen</h2></header>
   <div class="inhalt">
     <p id="leer" hidden>Noch keine Felsen gespeichert. Nimm auf der Karte ein Foto auf oder lade eines hoch.</p>
     <ul id="eintraege" class="eintraege"></ul>
@@ -123,6 +126,25 @@
     <p>Die Übersicht zeigt ganz Bayern mit Orten, Wald und größeren Straßen. Wege, Felsen und Parkplätze siehst du in den Regionen, die du hier lädst. Danach funktionieren sie ohne Netz.</p>
     <ul id="regionen"></ul>
     <p id="belegt"></p>
+  </div>
+</section>
+
+<section id="konto" class="seite" hidden>
+  <header><button class="knopf hell zurueck">Zurück</button><h2>Konto</h2></header>
+  <div class="inhalt">
+    <div id="k-aus" class="stapel">
+      <p>Melde dich an, um Felsen, Routen und Bilder mit anderen zu teilen. Der Admin gibt neue Benutzer frei.</p>
+      <button class="knopf voll" id="k-anmelden">Mit Google anmelden</button>
+      <p class="klein">Bei der Anmeldung werden dein Name und deine E-Mail-Adresse bei Google Firebase gespeichert. Der Admin sieht beides, andere Benutzer sehen deinen Namen an Felsen, die du teilst. Der Admin kann deine Daten auf Wunsch löschen.</p>
+    </div>
+    <div id="k-an" class="stapel" hidden>
+      <div><b id="k-wer"></b><p id="k-email" class="klein"></p></div>
+      <p id="k-status" role="status"></p>
+      <p id="k-fehler" class="hinweis" hidden></p>
+      <div id="k-privat" class="stapel" hidden><p id="k-privat-text"></p><button class="knopf voll" id="k-teilen">Alle teilen</button></div>
+      <div class="reihe"><button class="knopf rand" id="k-jetzt">Jetzt abgleichen</button><button class="knopf rand" id="k-abmelden">Abmelden</button></div>
+      <div id="k-admin" class="stapel" hidden><h3>Benutzer</h3><p id="k-niemand">Noch hat sich niemand angemeldet. Schick anderen den Link oder den QR-Code unter „Teilen“.</p><ul id="k-benutzer"></ul></div>
+    </div>
   </div>
 </section>
 
@@ -141,7 +163,7 @@
     <button class="knopf voll" id="installieren" hidden>App installieren</button>
     <p id="install-hilfe">In Chrome oben rechts das Menü öffnen und „Zum Startbildschirm hinzufügen“ oder „App installieren“ wählen.</p>
     <h3>Deine Fotos</h3>
-    <p>Fotos und Positionen liegen nur auf diesem Gerät. Beim Teilen der App werden sie nicht mitgeschickt. Wer die Browserdaten löscht oder die App samt Daten entfernt, verliert sie.</p>
+    <p>Ohne Anmeldung liegen Fotos und Positionen nur auf diesem Gerät. Beim Teilen der App werden sie nicht mitgeschickt. Wer die Browserdaten löscht oder die App samt Daten entfernt, verliert sie.</p>
     <h3>Kartendaten</h3>
     <p>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL), <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps Foundation</a>. Stand: Dezember 2026. Dunkle Punkte sind in OpenStreetMap als Kletterfels eingetragen. Ob ein Fels gesperrt ist, zeigt die Karte nicht.</p>
     <p><a href="vendor/LICENSES.txt">Lizenzen der verwendeten Bibliotheken</a></p>

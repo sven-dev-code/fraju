@@ -93,4 +93,8 @@ dialog { border:0; border-radius:14px; padding:20px; width:min(420px,calc(100vw 
 .stapel { display:grid; gap:14px; grid-template-columns:minmax(0,1fr); } .klein { font-size:.88rem; color:var(--leise); }
 .haken { display:flex; align-items:center; gap:12px; min-height:48px; } .haken input { width:24px; height:24px; flex:none; accent-color:var(--wald); }
 #v-liste { list-style:none; margin:0; padding:0; } #v-liste li { padding:10px 0; border-bottom:1px solid var(--linie); overflow-wrap:anywhere; } #v-liste small { display:block; color:var(--leise); font-size:.88rem; } #v-meldung:empty { display:none; }
-#k-benutzer { list-style:none; margin:0; padding:0; } #k-benutzer li { padding:12px 0; border-bottom:1px solid var(--linie); display:grid; gap:8px; } #k-benutzer span { color:var(--leise); font-size:.9rem; overflow-wrap:anywhere; }
+#k-benutzer { list-style:none; margin:0; padding:0; } #k-benutzer li { border-bottom:1px solid var(--linie); }
+#k-benutzer summary { display:flex; align-items:center; gap:10px; min-height:44px; cursor:pointer; list-style:none; } #k-benutzer summary::-webkit-details-marker { display:none; }
+#k-benutzer summary::after { content:''; flex:none; width:8px; height:8px; margin:0 4px 4px 0; border:solid var(--leise); border-width:0 2px 2px 0; rotate:45deg; } #k-benutzer [open] > summary::after { rotate:225deg; margin-bottom:-4px; }
+#k-benutzer b { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } #k-benutzer small { color:var(--leise); } #k-benutzer small.wartet { color:var(--signal); font-weight:650; }
+#k-benutzer span { display:block; color:var(--leise); font-size:.9rem; overflow-wrap:anywhere; } #k-benutzer .reihe { padding:8px 0 12px; } #k-benutzer .knopf { min-height:44px; padding:6px 10px; font-size:.95rem; }

@@ -520,6 +520,7 @@ function pruefeSperre() {
   if (zu) $('sicher').close(); else bereiteKarten().catch(e => { console.error(e); melde('Der Kartenspeicher dieses Browsers ist nicht verfügbar.'); });
   zeigeSeite();
 }
+const aufgeklappt = new Map();   // Benutzer, die der Admin selbst auf- oder zugeklappt hat
 async function zeigeKonto() {
   pruefeSperre();
   if (!kt.verfuegbar) return;
@@ -539,14 +540,16 @@ async function zeigeKonto() {
   $('k-admin').hidden = !k.admin; $('k-niemand').hidden = k.benutzer.length > 0;
   const rang = { wartet: 0, frei: 1, gesperrt: 2 }, wort = { wartet: 'wartet auf Freigabe', frei: 'freigegeben', gesperrt: 'Zugang beendet' };
   $('k-benutzer').replaceChildren(...[...k.benutzer].sort((a, b) => rang[a.status] - rang[b.status] || a.name.localeCompare(b.name)).map(b => {
-    const li = document.createElement('li'), n = document.createElement('b'), t = document.createElement('span'), r = document.createElement('div');
-    n.textContent = b.name; t.textContent = `${b.email} · ${wort[b.status] || ''}`; r.className = 'reihe';
+    // Eine Zeile je Benutzer, E-Mail und Knöpfe klappen auf. Wer auf Freigabe wartet, ist gleich offen.
+    const li = document.createElement('li'), d = document.createElement('details'), z = document.createElement('summary'), n = document.createElement('b'), s = document.createElement('small'), t = document.createElement('span'), r = document.createElement('div');
+    n.textContent = b.name; s.textContent = wort[b.status] || ''; s.className = b.status; t.textContent = b.email; r.className = 'reihe';
+    d.open = aufgeklappt.get(b.uid) ?? b.status === 'wartet'; z.onclick = () => aufgeklappt.set(b.uid, !d.open);
     const knopf = (text, art, tun) => { const e = document.createElement('button'); e.className = 'knopf ' + art; e.textContent = text; e.setAttribute('aria-label', `${text}: ${b.name}`);
       e.onclick = async () => { e.disabled = true; try { await tun(); } catch (f) { console.error(f); melde('Das hat nicht geklappt. Ist Internet da?'); } e.disabled = false; }; r.append(e); };
     if (b.status === 'frei') knopf('Zugang beenden', 'rand', () => kt.setzeStatus(b.uid, 'gesperrt'));
     else knopf('Freigeben', 'voll', () => kt.setzeStatus(b.uid, 'frei'));
     knopf('Entfernen', 'rand gefahr', async () => { if (await frage('Benutzer entfernen?', `${b.name} verliert den Zugang und muss sich neu anmelden. Bereits geteilte Felsen und Routen bleiben, bis du sie löschst.`)) await kt.entferneBenutzer(b.uid); });
-    li.append(n, t, r); return li;
+    z.append(n, s); d.append(z, t, r); li.append(d); return li;
   }));
 }
 $('k-anmelden').onclick = () => kt.anmelden().catch(e => {

@@ -15,6 +15,7 @@
 <main id="start">
   <header>
     <h1>Fraju</h1>
+    <a class="knopf hell" href="#/karten">Karten</a>
     <a class="knopf hell" href="#/liste">Liste <span id="anzahl"></span></a>
     <a class="knopf hell" href="#/teilen">Teilen</a>
   </header>
@@ -25,6 +26,7 @@
       <progress id="ladebalken" max="100" value="0"></progress>
       <button id="nochmal" class="knopf voll" hidden>Erneut versuchen</button>
     </div>
+    <button id="angebot" class="knopf voll" hidden></button>
     <div id="fadenkreuz" hidden aria-hidden="true"></div>
   </div>
   <footer id="aktionen">
@@ -78,6 +80,15 @@
   <div class="inhalt">
     <p id="leer" hidden>Noch keine Felsen gespeichert. Nimm auf der Karte ein Foto auf oder lade eines hoch.</p>
     <ul id="eintraege" class="eintraege"></ul>
+  </div>
+</section>
+
+<section id="karten" class="seite" hidden>
+  <header><button class="knopf hell zurueck">Zurück</button><h2>Karten</h2></header>
+  <div class="inhalt">
+    <p>Die Übersicht zeigt ganz Bayern mit Orten, Wald und größeren Straßen. Wege, Felsen und Parkplätze siehst du in den Regionen, die du hier lädst. Danach funktionieren sie ohne Netz.</p>
+    <ul id="regionen"></ul>
+    <p id="belegt"></p>
   </div>
 </section>
 

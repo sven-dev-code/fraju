@@ -1,9 +1,6 @@
 // Zentrale Einstellungen der App
 export const APP_NAME = 'Fraju';
-export const KARTE = {
-  url: 'karte/fraenkische-schweiz-v1.pmtiles',
-  bytes: 18924024,                       // zur Prüfung, ob der Download vollständig ist
-  bounds: [[11.0, 49.5], [11.68, 50.03]],
-  center: [11.33, 49.77],                // Gößweinstein
-};
+export const BAYERN = [[8.97, 47.26], [13.85, 50.57]];
+export const START = { center: [11.33, 49.77], zoom: 10.5 };   // Gößweinstein
+export const PFLICHT = ['uebersicht', 'fraenkische-schweiz'];  // wird beim ersten Start automatisch geladen
 export const FOTO_MAX = 2560;            // längste Kante in Pixeln

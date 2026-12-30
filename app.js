@@ -3,7 +3,9 @@ import exifr from './vendor/exifr.js';
 import qrcode from './vendor/qrcode.js';
 import * as db from './db.js';
 import { stil } from './kartenstil.js';
-import { KARTE, FOTO_MAX, APP_NAME } from './config.js';
+import * as speicher from './kartenspeicher.js';
+import { REGIONEN } from './karten.js';
+import { BAYERN, START, PFLICHT, FOTO_MAX, APP_NAME } from './config.js';
 
 const $ = id => document.getElementById(id);
 const appUrl = new URL('./', location.href).href.split('#')[0];
@@ -17,7 +19,8 @@ function melde(text) {
 const koord = p => `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`;
 const datum = t => new Date(t).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
 const titel = f => f.name || 'Ohne Namen';
-const imGebiet = p => p.lon >= KARTE.bounds[0][0] && p.lon <= KARTE.bounds[1][0] && p.lat >= KARTE.bounds[0][1] && p.lat <= KARTE.bounds[1][1];
+const imGebiet = p => p.lon >= BAYERN[0][0] && p.lon <= BAYERN[1][0] && p.lat >= BAYERN[0][1] && p.lat <= BAYERN[1][1];
+const mb = b => Math.round(b / 1e6) + ' MB';
 const QUELLE = { exif: 'aus dem Foto gelesen', gps: 'Standort des Geräts', karte: 'auf der Karte gewählt' };
 
 // Bild-Adressen wieder freigeben, sobald ein Bild ersetzt wird
@@ -40,55 +43,99 @@ function fuelleListe(ul, felsen) {
 /* ---------- Karte ---------- */
 let karte, karteBereit = false, zielNachLaden;
 
-async function ladeKarte() {
-  const cache = await caches.open('fraju-karte');
-  let r = await cache.match(KARTE.url);
-  if (!r) {
-    $('laden').hidden = false; $('nochmal').hidden = true; $('ladebalken').value = 0;
-    $('ladetext').textContent = 'Karte wird für offline geladen …';
-    const netz = await fetch(KARTE.url);
-    if (!netz.ok) throw new Error('HTTP ' + netz.status);
-    const teile = []; let da = 0;
-    for (const leser = netz.body.getReader(); ;) {
-      const { done, value } = await leser.read(); if (done) break;
-      teile.push(value); da += value.length;
-      $('ladebalken').value = da / KARTE.bytes * 100;
-      $('ladetext').textContent = `Karte wird für offline geladen: ${(da / 1e6).toFixed(0)} von ${(KARTE.bytes / 1e6).toFixed(0)} MB`;
+/* Downloads laufen nacheinander. stand: id -> { wartet | da, von | fehler } */
+const stand = new Map();
+let schlange = Promise.resolve();
+function ladeRegion(id) {
+  const s = stand.get(id);
+  if (speicher.installiert(id) || (s && !s.fehler)) return;
+  stand.set(id, { wartet: true }); zeigeDownloads();
+  schlange = schlange.then(async () => {
+    try {
+      await speicher.lade(id, (da, von) => { stand.set(id, { da, von }); zeigeDownloads(); });
+      stand.delete(id); navigator.storage?.persist?.();
+      if (karte) neueKacheln(); else starteKarte();
+    } catch (e) {
+      console.error(e);
+      stand.set(id, { fehler: e.name === 'QuotaExceededError' ? 'Nicht genug Speicher frei.' : navigator.onLine ? 'Download abgebrochen.' : 'Kein Netz.' });
     }
-    if (da !== KARTE.bytes) throw new Error('unvollständig');
-    const blob = new Blob(teile);
-    await cache.put(KARTE.url, new Response(blob));
-    for (const alt of await cache.keys()) if (!alt.url.endsWith(KARTE.url)) await cache.delete(alt);
-    r = new Response(blob);
+    zeigeDownloads();
+  });
+}
+function zeigeDownloads() {
+  const erste = !speicher.hatKarte(), s = stand.get(PFLICHT[0]);
+  $('laden').hidden = !erste;
+  if (erste) {
+    $('nochmal').hidden = !s?.fehler;
+    $('ladebalken').value = s?.von ? s.da / s.von * 100 : 0;
+    $('ladetext').textContent = s?.fehler ? s.fehler + ' Die Karte wird einmal mit Internet geladen, danach läuft sie offline.'
+      : s?.von ? `Übersicht von Bayern wird geladen: ${Math.round(s.da / 1e6)} von ${mb(s.von)}` : 'Karte wird geladen …';
   }
-  $('laden').hidden = true;
-  return r.blob();
+  zeigeAngebot();
+  if (!$('karten').hidden) zeigeKarten();
+}
+// Knopf oben auf der Karte: laufender Download, Fehler oder Angebot für die Region in der Bildmitte
+function zeigeAngebot() {
+  const a = $('angebot'), laeuft = [...stand].find(([, s]) => s.von), fehler = [...stand].find(([, s]) => s.fehler);
+  a.hidden = true; a.onclick = null;
+  if (!speicher.hatKarte()) return;
+  if (laeuft) {
+    const [id, s] = laeuft;
+    a.textContent = `${speicher.region(id).name}: ${Math.round(s.da / 1e6)} von ${mb(s.von)}`;
+    a.onclick = () => location.hash = '#/karten'; a.hidden = false;
+  } else if (fehler) {
+    a.textContent = `${fehler[1].fehler} Weiterladen`;
+    a.onclick = () => ladeRegion(fehler[0]); a.hidden = false;
+  } else if (karteBereit && karte.getZoom() >= 10.8) {
+    const m = karte.getCenter(), r = speicher.regionBei(m.lng, m.lat);
+    if (r && !speicher.installiert(r.id) && !stand.has(r.id)) {
+      a.textContent = `Genaue Karte laden: ${r.name} (${mb(r.bytes)})`;
+      a.onclick = () => ladeRegion(r.id); a.hidden = false;
+    }
+  }
+}
+function zeigeKarten() {
+  $('regionen').replaceChildren(...REGIONEN.map(r => {
+    const li = document.createElement('li'), d = document.createElement('div'), b = document.createElement('b'), t = document.createElement('span');
+    const s = stand.get(r.id), da = speicher.installiert(r.id);
+    b.textContent = r.name;
+    t.textContent = da ? `${mb(r.bytes)}, geladen` : s?.fehler ? `${s.fehler} Bereits geladene Teile bleiben erhalten.` : s?.wartet ? 'Wartet …' : s ? `${Math.round(s.da / 1e6)} von ${mb(s.von)}` : mb(r.bytes);
+    d.append(b, t); li.append(d);
+    if (!da && (!s || s.fehler) || da && !PFLICHT.includes(r.id)) {
+      const k = document.createElement('button');
+      k.className = 'knopf ' + (da ? 'rand' : 'voll'); k.textContent = da ? 'Entfernen' : s ? 'Weiterladen' : 'Laden';
+      k.setAttribute('aria-label', `${k.textContent}: ${r.name}`);
+      k.onclick = da ? async () => { await speicher.entferne(r.id); neueKacheln(); zeigeDownloads(); } : () => ladeRegion(r.id);
+      li.append(k);
+    }
+    return li;
+  }));
+  $('belegt').textContent = `Geladene Karten belegen ${mb(REGIONEN.filter(r => speicher.installiert(r.id)).reduce((s, r) => s + r.bytes, 0))}.`;
+}
+let kachelStand = 0;
+function neueKacheln() {
+  if (!karteBereit) return;
+  kachelStand++;
+  for (const q of ['uebersicht', 'genau']) karte.getSource(q).setTiles([`fraju://${q}/{z}/{x}/{y}?${kachelStand}`]);
+  karte.getSource('abdeckung').setData(speicher.abdeckung());
 }
 
-async function starteKarte() {
-  let blob;
-  try { blob = await ladeKarte(); }
-  catch (e) {
-    console.error(e);
-    $('ladetext').textContent = navigator.onLine ? 'Die Karte konnte nicht geladen werden.' : 'Kein Netz. Die Karte wird einmal mit Internet geladen, danach läuft sie offline.';
-    $('laden').hidden = false; $('nochmal').hidden = false; return;
-  }
-  const protokoll = new pmtiles.Protocol();
-  protokoll.add(new pmtiles.PMTiles({
-    getKey: () => 'karte',
-    getBytes: async (von, laenge) => ({ data: await blob.slice(von, von + laenge).arrayBuffer() }),
-  }));
-  maplibregl.addProtocol('pmtiles', protokoll.tile);
+async function bereiteKarten() {
+  await speicher.start();
+  if (speicher.hatKarte()) starteKarte();
+  PFLICHT.forEach(ladeRegion); zeigeDownloads();
+}
+function starteKarte() {
+  maplibregl.addProtocol('fraju', speicher.kachel);
   maplibregl.setWorkerUrl(new URL('vendor/maplibre-gl-worker.js', appUrl).href);
   try {
     karte = new maplibregl.Map({
-      container: 'karte', style: stil, center: KARTE.center, zoom: 10.5, maxZoom: 19, minZoom: 8,
-      maxBounds: [[KARTE.bounds[0][0] - .15, KARTE.bounds[0][1] - .1], [KARTE.bounds[1][0] + .15, KARTE.bounds[1][1] + .1]],
+      container: 'karte', style: stil, ...START, maxZoom: 19, minZoom: 6,
+      maxBounds: [[BAYERN[0][0] - .6, BAYERN[0][1] - .4], [BAYERN[1][0] + .6, BAYERN[1][1] + .4]],
       attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false,
     });
   } catch (e) {
-    console.error(e); $('laden').hidden = false; $('ladebalken').hidden = true;
-    $('ladetext').textContent = 'Dieses Gerät kann die Karte nicht darstellen (WebGL 2 fehlt). Fotos und Liste funktionieren trotzdem.'; return;
+    console.error(e); melde('Dieses Gerät kann die Karte nicht darstellen (WebGL 2 fehlt). Fotos und Liste funktionieren trotzdem.'); return;
   }
   karte.touchZoomRotate.disableRotation();
   karte.addControl(new maplibregl.AttributionControl({ compact: false }), 'bottom-right');
@@ -100,8 +147,9 @@ async function starteKarte() {
   karte.addControl(orten, 'top-right');
   karte.on('error', e => console.error('Karte:', e.error));
   karte.on('click', antippen);
+  karte.on('moveend', zeigeAngebot);
   karte.on('load', () => {
-    karteBereit = true; zeigePunkte();
+    karteBereit = true; zeigePunkte(); neueKacheln(); zeigeAngebot();
     if (zielNachLaden) { karte.jumpTo(zielNachLaden); zielNachLaden = null; }
   });
 }
@@ -287,8 +335,9 @@ async function zeigeSeite() {
     const f = (await db.alle()).sort((a, b) => b.zeit - a.zeit); fuelleListe($('eintraege'), f); $('leer').hidden = f.length > 0;
   }
   if (seite === 'teilen') zeigeTeilen();
+  if (seite === 'karten') zeigeKarten();
   if (seite !== 'neu' && seite !== 'position') { gpsStopp(); entwurf = null; }
-  for (const [el, n] of [['formular', 'neu'], ['detail', 'fels'], ['liste', 'liste'], ['teilen', 'teilen']]) {
+  for (const [el, n] of [['formular', 'neu'], ['detail', 'fels'], ['liste', 'liste'], ['karten', 'karten'], ['teilen', 'teilen']]) {
     $(el).hidden = seite !== n; if (seite === n) $(el).scrollTop = 0;
   }
   const waehlt = seite === 'position';
@@ -298,8 +347,8 @@ async function zeigeSeite() {
 for (const z of document.querySelectorAll('.zurueck')) z.onclick = () => history.length > 1 ? history.back() : location.replace('#/');
 addEventListener('hashchange', zeigeSeite);
 
-$('nochmal').onclick = starteKarte;
+$('nochmal').onclick = () => PFLICHT.forEach(ladeRegion);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.error('Offline-Speicher:', e));
 zeigePunkte().catch(e => { console.error(e); melde('Der Speicher dieses Browsers ist nicht verfügbar (privater Modus?).'); });
 zeigeSeite();
-starteKarte();
+bereiteKarten().catch(e => { console.error(e); melde('Der Kartenspeicher dieses Browsers ist nicht verfügbar.'); });

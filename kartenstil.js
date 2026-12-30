@@ -3,20 +3,17 @@
 const F = ['sans-serif'], FB = ['Roboto Bold'];
 const k = (...a) => ['match', ['get', 'kind'], ...a];
 const zoom = (...a) => ['interpolate', ['exponential', 1.5], ['zoom'], ...a];
-const L = (id, type, layer, extra) => ({ id, type, source: 'karte', 'source-layer': layer, ...extra });
+const L = (id, type, layer, extra) => ({ id, type, source: 'genau', 'source-layer': layer, minzoom: 11, ...extra });
 const kind = (...v) => ['in', ['get', 'kind'], ['literal', v]];
 const text = (size, extra = {}) => ({ 'text-field': ['get', 'name'], 'text-font': F, 'text-size': size, 'text-max-width': 8, ...extra });
 const halo = (color, w = 1.5) => ({ 'text-color': color, 'text-halo-color': '#ffffff', 'text-halo-width': w });
 
-export const stil = {
-  version: 8,
-  sources: {
-    karte: { type: 'vector', url: 'pmtiles://karte', attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps Foundation</a>' },
-    meine: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
-  },
-  layers: [
-    { id: 'grund', type: 'background', paint: { 'background-color': '#f3f4ee' } },
-    L('flaeche', 'fill', 'green', { filter: ['!', kind('forest')], paint: { 'fill-color': k('farm', '#f1efdf', 'orchard', '#dfeac6', 'grass', '#e2eecb', 'scrub', '#d2e2b8', 'wet', '#d3e6dc', 'urban', '#e3e1de', 'industrial', '#dcd9de', 'quarry', '#d6d0c6', 'pitch', '#bfe0c1', '#e2eecb') } }),
+const ATTR = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps Foundation</a>';
+
+// Ebenen der genauen Karte ab Zoom 11. Die in GROB genannten zeichnet auch die Bayern-Übersicht.
+const GROB = ['flaeche', 'wald', 'wasser', 'bach', 'bahn', 'strasse-rand', 'strasse', 'ort'];
+const genau = [
+    L('flaeche', 'fill', 'green', { filter: ['!', kind('forest')], paint: { 'fill-color': k('farm', '#f1efdf', 'orchard', '#dfeac6', 'grass', '#e2eecb', 'scrub', '#d2e2b8', 'wet', '#d3e6dc', 'urban', '#e3e1de', 'industrial', '#dcd9de', 'quarry', '#d6d0c6', 'ice', '#eaf4fa', 'pitch', '#bfe0c1', '#e2eecb') } }),
     L('wald', 'fill', 'green', { filter: kind('forest'), paint: { 'fill-color': '#b9d6ab' } }),
     L('wasser', 'fill', 'water', { filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#8cc3e4' } }),
     L('bach', 'line', 'water', { filter: ['==', ['geometry-type'], 'LineString'], paint: { 'line-color': '#6fb2da', 'line-width': zoom(8, k('river', 1, 0.3), 16, k('river', 5, 2)) } }),
@@ -35,6 +32,21 @@ export const stil = {
     L('felspunkt', 'circle', 'rockname', { minzoom: 11, paint: { 'circle-radius': zoom(11, 1.8, 16, 4), 'circle-color': ['case', ['has', 'climb'], '#2b2925', '#9c968c'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1 } }),
     L('felsname', 'symbol', 'rockname', { minzoom: 13, layout: text(12, { 'text-anchor': 'top', 'text-offset': [0, 0.5], 'text-font': FB }), paint: halo('#2b2925') }),
     L('ort', 'symbol', 'place', { layout: { ...text(zoom(7, k(['city', 'town'], 12, 10), 14, k(['city', 'town'], 20, 'village', 16, 13))), 'text-font': FB, 'symbol-sort-key': k('city', 0, 'town', 1, 'village', 2, 3) }, paint: halo('#1c2a23', 2) }),
+];
+
+export const stil = {
+  version: 8,
+  sources: {
+    uebersicht: { type: 'vector', tiles: ['fraju://uebersicht/{z}/{x}/{y}'], minzoom: 6, maxzoom: 10, attribution: ATTR },
+    genau: { type: 'vector', tiles: ['fraju://genau/{z}/{x}/{y}'], minzoom: 11, maxzoom: 14, attribution: ATTR },
+    abdeckung: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
+    meine: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
+  },
+  layers: [
+    { id: 'grund', type: 'background', paint: { 'background-color': '#f3f4ee' } },
+    ...genau.filter(l => GROB.includes(l.id)).map(l => ({ ...l, id: 'grob-' + l.id, source: 'uebersicht', minzoom: 0 })),
+    { id: 'abdeckung', type: 'fill', source: 'abdeckung', minzoom: 11, paint: { 'fill-color': '#f3f4ee', 'fill-antialias': false } },
+    ...genau,
     { id: 'meine-punkte', type: 'circle', source: 'meine', paint: { 'circle-radius': zoom(8, 6, 15, 10), 'circle-color': '#d3125b', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 } },
     { id: 'meine-namen', type: 'symbol', source: 'meine', minzoom: 11, layout: { ...text(13), 'text-font': FB, 'text-anchor': 'bottom', 'text-offset': [0, -1], 'text-optional': true }, paint: halo('#a30a43', 2) },
   ],

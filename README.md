@@ -1,6 +1,6 @@
 # Fraju
 
-Boulder-App für die Fränkische Schweiz: Felsen fotografieren, als Punkt auf der Karte speichern und wiederfinden, auch ohne Netz.
+Boulder-App für die Fränkische Schweiz und ganz Bayern: Felsen fotografieren, als Punkt auf der Karte speichern und wiederfinden, auch ohne Netz.
 
 Fotos und Positionen bleiben auf dem jeweiligen Gerät.
 

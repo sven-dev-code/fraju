@@ -81,7 +81,7 @@ dialog { border:0; border-radius:14px; padding:20px; width:min(420px,calc(100vw 
 /* Auf der Karte ist der Platz für fünf Knöpfe knapp, der Name steht auf der Startseite */
 #start h1 { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 #start > header { gap:6px; padding-inline:8px; } #start > header .knopf { flex:1 1 auto; padding:6px; white-space:nowrap; font-size:.95rem; }
-#start-konto { color:#fff; padding:10px; }
+#start-konto { color:#fff; padding:10px; } #start-hinweis { max-width:360px; padding:12px 14px; border-radius:10px; background:#ffffff26; }
 .stapel { display:grid; gap:14px; grid-template-columns:minmax(0,1fr); } .klein { font-size:.88rem; color:var(--leise); }
 .haken { display:flex; align-items:center; gap:12px; min-height:48px; } .haken input { width:24px; height:24px; flex:none; accent-color:var(--wald); }
 #k-benutzer { list-style:none; margin:0; padding:0; } #k-benutzer li { padding:12px 0; border-bottom:1px solid var(--linie); display:grid; gap:8px; } #k-benutzer span { color:var(--leise); font-size:.9rem; overflow-wrap:anywhere; }

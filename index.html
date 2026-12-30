@@ -17,13 +17,15 @@
   <div>
     <h1>Fraju</h1>
     <p>Bouldern in der Fränkischen Schweiz und in ganz Bayern</p>
-    <a class="knopf signal" href="#/">Zur Karte</a>
-    <a class="knopf glas" href="#/liste">Meine Felsen</a>
-    <a id="start-konto" href="#/konto" hidden>Anmelden und Felsen teilen</a>
+    <p id="start-hinweis" role="status" hidden></p>
+    <a class="knopf signal" href="#/konto" id="start-anmelden" hidden>Anmelden</a>
+    <a class="knopf signal" href="#/" id="start-karte" hidden>Zur Karte</a>
+    <a class="knopf glas" href="#/liste" id="start-liste" hidden>Meine Felsen</a>
+    <a id="start-konto" href="#/konto" hidden>Konto</a>
   </div>
 </section>
 
-<main id="start">
+<main id="start" hidden>
   <header>
     <h1>Fraju</h1>
     <a class="knopf hell" href="#/konto" id="konto-knopf" hidden>Konto</a>
@@ -133,13 +135,15 @@
   <header><button class="knopf hell zurueck">Zurück</button><h2>Konto</h2></header>
   <div class="inhalt">
     <div id="k-aus" class="stapel">
-      <p>Melde dich an, um Felsen, Routen und Bilder mit anderen zu teilen. Der Admin gibt neue Benutzer frei.</p>
+      <p>Die App lässt sich nur mit Anmeldung benutzen. Der Admin gibt neue Benutzer frei. Danach läuft sie auch ohne Internet.</p>
+      <p id="k-bestand" class="hinweis" hidden></p>
       <button class="knopf voll" id="k-anmelden">Mit Google anmelden</button>
       <p class="klein">Bei der Anmeldung werden dein Name und deine E-Mail-Adresse bei Google Firebase gespeichert. Der Admin sieht beides, andere Benutzer sehen deinen Namen an Felsen, die du teilst. Der Admin kann deine Daten auf Wunsch löschen.</p>
     </div>
     <div id="k-an" class="stapel" hidden>
       <div><b id="k-wer"></b><p id="k-email" class="klein"></p></div>
       <p id="k-status" role="status"></p>
+      <a class="knopf voll" id="k-karte" href="#/" hidden>Zur Karte</a>
       <p id="k-fehler" class="hinweis" hidden></p>
       <div id="k-privat" class="stapel" hidden><p id="k-privat-text"></p><button class="knopf voll" id="k-teilen">Alle teilen</button></div>
       <div class="reihe"><button class="knopf rand" id="k-jetzt">Jetzt abgleichen</button><button class="knopf rand" id="k-abmelden">Abmelden</button></div>

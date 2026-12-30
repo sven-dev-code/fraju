@@ -123,7 +123,10 @@ function neueKacheln() {
   karte.getSource('abdeckung').setData(speicher.abdeckung());
 }
 
+let kartenBereitet = false;
 async function bereiteKarten() {
+  if (kartenBereitet) return;
+  kartenBereitet = true;
   await speicher.start();
   if (speicher.hatKarte()) starteKarte();
   PFLICHT.forEach(ladeRegion); zeigeDownloads();
@@ -417,15 +420,30 @@ addEventListener('appinstalled', () => { $('installieren').hidden = true; $('ins
 if (matchMedia('(display-mode: standalone)').matches) $('install-hilfe').textContent = 'Die App ist auf diesem Gerät installiert.';
 
 /* ---------- Konto ---------- */
-const TEXT = { pruefen: 'Dein Zugang wird geprüft …', wartet: 'Wartet auf Freigabe. Sobald der Admin dich freigibt, siehst du hier die geteilten Felsen.',
-  gesperrt: 'Dein Zugang wurde beendet. Deine eigenen Felsen bleiben auf diesem Gerät.' };
+const TEXT = { pruefen: 'Dein Zugang wird geprüft …', wartet: 'Wartet auf Freigabe. Sobald der Admin dich freigibt, kannst du die App benutzen.',
+  gesperrt: 'Dein Zugang wurde beendet. Deine eigenen Felsen bleiben auf diesem Gerät gespeichert.' };
+// Ohne Anmeldung und Freigabe gibt es nur Startseite und Konto. Der letzte Stand ist gemerkt und gilt auch offline.
+const gesperrt = () => kt.verfuegbar && !kt.dabei();
+let warGesperrt = null;
+function pruefeSperre() {
+  const zu = gesperrt(), k = kt.konto;
+  $('start').hidden = zu; $('start-karte').hidden = $('start-liste').hidden = zu;
+  $('start-anmelden').hidden = !zu || !!k.uid; $('start-konto').hidden = !k.uid;
+  $('start-hinweis').hidden = !zu || !k.uid; $('start-hinweis').textContent = TEXT[k.status] || '';
+  if (zu === warGesperrt) return;
+  warGesperrt = zu;
+  if (zu) $('sicher').close(); else bereiteKarten().catch(e => { console.error(e); melde('Der Kartenspeicher dieses Browsers ist nicht verfügbar.'); });
+  zeigeSeite();
+}
 async function zeigeKonto() {
+  pruefeSperre();
   if (!kt.verfuegbar) return;
   const k = kt.konto, da = !!k.uid, wartend = k.admin ? k.benutzer.filter(b => b.status === 'wartet').length : 0;
   $('konto-knopf').textContent = 'Konto' + (wartend ? ` (${wartend})` : '');
-  $('start-konto').hidden = da;
   if ($('konto').hidden) return;
-  const z = kt.zaehle(await db.alle());
+  const felsen = await db.alle(), z = kt.zaehle(felsen), n = felsen.filter(f => !f.fremd).length;
+  $('k-bestand').hidden = !n; $('k-bestand').textContent = `${n === 1 ? 'Ein Felsen ist' : n + ' Felsen sind'} auf diesem Gerät gespeichert und nach Anmeldung und Freigabe wieder da.`;
+  $('k-karte').hidden = gesperrt(); $('k-jetzt').textContent = gesperrt() ? 'Erneut prüfen' : 'Jetzt abgleichen';
   $('k-aus').hidden = da; $('k-an').hidden = !da; $('k-anmelden').disabled = !k.bereit;
   $('k-wer').textContent = k.name + (k.admin ? ' (Admin)' : ''); $('k-email').textContent = k.email;
   $('k-status').textContent = TEXT[k.status] || (k.laeuft ? 'Abgleich läuft …' : (z.offen ? `${z.offen} Felsen warten auf das Hochladen. ` : 'Alles abgeglichen. ')
@@ -449,7 +467,7 @@ async function zeigeKonto() {
 $('k-anmelden').onclick = () => kt.anmelden().catch(e => {
   if (!['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(e.code)) { console.error(e); melde(e.code === 'auth/popup-blocked' ? 'Der Browser hat das Anmeldefenster blockiert. Bitte Pop-ups erlauben.' : 'Die Anmeldung hat nicht geklappt. Ist Internet da?'); }
 });
-$('k-abmelden').onclick = async () => { if (await frage('Abmelden?', 'Felsen anderer Benutzer verschwinden von diesem Gerät. Deine eigenen bleiben.')) kt.abmelden(); };
+$('k-abmelden').onclick = async () => { if (await frage('Abmelden?', 'Ohne Anmeldung ist die App gesperrt, und zum Anmelden brauchst du Internet. Felsen anderer verschwinden von diesem Gerät, deine eigenen bleiben gespeichert.')) kt.abmelden(); };
 $('k-jetzt').onclick = () => navigator.onLine ? kt.abgleich() : melde('Gerade kein Netz. Die App gleicht später ab.');
 $('k-teilen').onclick = async () => {
   for (const f of await db.alle()) if (f.privat && !f.fremd) await db.aendern({ ...f, privat: false });
@@ -470,6 +488,7 @@ async function zeigeListe() {
   const f = (await db.alle()).sort((a, b) => b.zeit - a.zeit); fuelleListe($('eintraege'), f); $('leer').hidden = f.length > 0;
 }
 async function zeigeSeite() {
+  if (gesperrt() && !['', '#/konto'].includes(location.hash)) history.replaceState(null, '', location.pathname + location.search);
   // Ohne # startet die App auf der Startseite, #/ ist die Karte
   $('startseite').hidden = location.hash !== '';
   const [, seite = '', id] = location.hash.split('/');
@@ -485,6 +504,7 @@ async function zeigeSeite() {
   }
   if (seite === 'teilen') zeigeTeilen();
   if (seite === 'karten') zeigeKarten();
+  if (gesperrt() && !['', '#/konto'].includes(location.hash)) return zeigeSeite();   // Zugang endete beim Laden
   if (seite !== 'neu' && seite !== 'position') { gpsStopp(); entwurf = null; }
   for (const [el, n] of [['formular', 'neu'], ['detail', 'fels'], ['route', 'route'], ['liste', 'liste'], ['karten', 'karten'], ['teilen', 'teilen'], ['konto', 'konto']]) {
     $(el).hidden = seite !== n; if (seite === n) $(el).scrollTop = 0;
@@ -501,8 +521,6 @@ addEventListener('fraju-blockiert', () => melde('Bitte schließe andere offene F
 $('nochmal').onclick = () => PFLICHT.forEach(ladeRegion);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.error('Offline-Speicher:', e));
 zeigePunkte().catch(e => { console.error(e); melde('Der Speicher dieses Browsers ist nicht verfügbar (privater Modus?).'); });
-$('konto-knopf').hidden = $('start-konto').hidden = !kt.verfuegbar;
+$('konto-knopf').hidden = !kt.verfuegbar;
 kt.start(zeigeKonto, neueDaten);
 zeigeKonto();
-zeigeSeite();
-bereiteKarten().catch(e => { console.error(e); melde('Der Kartenspeicher dieses Browsers ist nicht verfügbar.'); });

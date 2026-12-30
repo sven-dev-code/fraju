@@ -49,9 +49,16 @@ let karte, karteBereit = false, zielNachLaden;
 /* Downloads laufen nacheinander. stand: id -> { wartet | da, von | fehler } */
 const stand = new Map();
 let schlange = Promise.resolve();
+// Vom Benutzer gelöschte Pflichtkarten. Sie werden beim Start nicht wieder von selbst geladen.
+const AUS = 'fraju-karten-geloescht';
+const geloeschte = () => { try { return JSON.parse(localStorage.getItem(AUS)) || []; } catch { return []; } };
+function merkeGeloescht(id, weg) {
+  try { localStorage.setItem(AUS, JSON.stringify([...geloeschte().filter(i => i !== id), ...(weg ? [id] : [])])); } catch { /* Speicher gesperrt */ }
+}
 function ladeRegion(id) {
   const s = stand.get(id);
   if (speicher.installiert(id) || (s && !s.fehler)) return;
+  merkeGeloescht(id, false);
   stand.set(id, { wartet: true }); zeigeDownloads();
   schlange = schlange.then(async () => {
     try {
@@ -66,13 +73,15 @@ function ladeRegion(id) {
   });
 }
 function zeigeDownloads() {
-  const erste = !speicher.hatKarte(), s = stand.get(PFLICHT[0]);
+  const erste = !speicher.hatKarte(), s = [...stand.values()].find(s => s.von) || [...stand.values()][0];
   $('laden').hidden = !erste;
   if (erste) {
-    $('nochmal').hidden = !s?.fehler;
+    $('nochmal').hidden = s && !s.fehler; $('nochmal').textContent = s ? 'Erneut versuchen' : 'Karten laden';
+    $('ladebalken').hidden = !s;
     $('ladebalken').value = s?.von ? s.da / s.von * 100 : 0;
     $('ladetext').textContent = s?.fehler ? s.fehler + ' Die Karte wird einmal mit Internet geladen, danach läuft sie offline.'
-      : s?.von ? `Übersicht von Bayern wird geladen: ${Math.round(s.da / 1e6)} von ${mb(s.von)}` : 'Karte wird geladen …';
+      : s?.von ? `Karte wird geladen: ${Math.round(s.da / 1e6)} von ${mb(s.von)}` : s ? 'Karte wird geladen …'
+      : 'Auf diesem Gerät ist kein Kartenmaterial gespeichert.';
   }
   zeigeAngebot();
   if (!$('karten').hidden) zeigeKarten();
@@ -104,17 +113,32 @@ function zeigeKarten() {
     b.textContent = r.name;
     t.textContent = da ? `${mb(r.bytes)}, geladen` : s?.fehler ? `${s.fehler} Bereits geladene Teile bleiben erhalten.` : s?.wartet ? 'Wartet …' : s ? `${Math.round(s.da / 1e6)} von ${mb(s.von)}` : mb(r.bytes);
     d.append(b, t); li.append(d);
-    if (!da && (!s || s.fehler) || da && !PFLICHT.includes(r.id)) {
+    if (da || !s || s.fehler) {
       const k = document.createElement('button');
-      k.className = 'knopf ' + (da ? 'rand' : 'voll'); k.textContent = da ? 'Entfernen' : s ? 'Weiterladen' : 'Laden';
+      k.className = 'knopf ' + (da ? 'rand gefahr' : 'voll'); k.textContent = da ? 'Löschen' : s ? 'Weiterladen' : 'Laden';
       k.setAttribute('aria-label', `${k.textContent}: ${r.name}`);
-      k.onclick = da ? async () => { await speicher.entferne(r.id); neueKacheln(); zeigeDownloads(); } : () => ladeRegion(r.id);
+      k.onclick = () => da ? frageKarteLoeschen(r) : ladeRegion(r.id);
       li.append(k);
     }
     return li;
   }));
   $('belegt').textContent = `Geladene Karten belegen ${mb(REGIONEN.filter(r => speicher.installiert(r.id)).reduce((s, r) => s + r.bytes, 0))}.`;
 }
+let zuLoeschen = null;
+function frageKarteLoeschen(r) {
+  zuLoeschen = r;
+  $('kw-text').textContent = `„${r.name}“ (${mb(r.bytes)}) wird von diesem Gerät gelöscht. Deine Felsen, Fotos und Routen bleiben erhalten.`
+    + (r.kacheln.length ? '' : ' Ohne die Übersicht bleibt die Karte außerhalb der geladenen Regionen leer.')
+    + ' Zum erneuten Laden brauchst du Internet.';
+  $('karte-weg').returnValue = ''; $('karte-weg').showModal();
+}
+$('karte-weg').onclose = async () => {
+  const r = zuLoeschen; zuLoeschen = null;
+  if ($('karte-weg').returnValue !== 'ja' || !r) return;
+  try { merkeGeloescht(r.id, PFLICHT.includes(r.id)); await speicher.entferne(r.id); melde('Karte gelöscht.'); }
+  catch (e) { console.error(e); melde('Die Karte konnte nicht gelöscht werden.'); }
+  neueKacheln(); zeigeDownloads();
+};
 let kachelStand = 0;
 function neueKacheln() {
   if (!karteBereit) return;
@@ -129,7 +153,7 @@ async function bereiteKarten() {
   kartenBereitet = true;
   await speicher.start();
   if (speicher.hatKarte()) starteKarte();
-  PFLICHT.forEach(ladeRegion); zeigeDownloads();
+  PFLICHT.filter(id => !geloeschte().includes(id)).forEach(ladeRegion); zeigeDownloads();
 }
 function starteKarte() {
   maplibregl.addProtocol('fraju', speicher.kachel);
@@ -495,7 +519,7 @@ async function zeigeSeite() {
   if ((seite === 'neu' || seite === 'position') && !entwurf) return location.replace('#/');
   if (seite === 'position' && !karteBereit) return location.replace('#/neu');
   if (seite === 'route' && !(rEntwurf && offen)) return location.replace('#/');
-  $('auswahl').close();
+  $('auswahl').close(); $('karte-weg').close();
   if (seite === 'neu') zeigeFormular();
   if (seite === 'fels') await zeigeDetail(id);
   if (seite === 'route') await zeigeRoutenSeite();

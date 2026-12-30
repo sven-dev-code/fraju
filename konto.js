@@ -6,7 +6,7 @@ import { zumTeilen } from './bild.js';
 import { GRADE } from './routen.js';
 
 export const verfuegbar = !!FIREBASE;
-// status: 'aus' | 'pruefen' | 'wartet' | 'gesperrt' | 'frei'
+// status: 'aus' | 'pruefen' | 'unbestaetigt' | 'wartet' | 'gesperrt' | 'frei'
 export const konto = { bereit: false, uid: null, name: '', email: '', admin: false, status: 'aus', benutzer: [], laeuft: false, fehler: '', zuletzt: 0 };
 export const dabei = () => konto.status === 'frei';
 export const darfAendern = f => !f.fremd || (konto.admin && dabei());
@@ -49,6 +49,17 @@ export const anmelden = () => {
   const g = new fb.GoogleAuthProvider(); g.setCustomParameters({ prompt: 'select_account' });
   return fb.signInWithPopup(auth, g);
 };
+// Die Links in den Mails führen über eine Firebase-Seite zurück zur App
+const zurueck = () => ({ url: location.origin + location.pathname });
+export const anmeldenMitPasswort = (email, passwort) => fb.signInWithEmailAndPassword(auth, email, passwort);
+export async function registriere(name, email, passwort) {
+  const { user } = await fb.createUserWithEmailAndPassword(auth, email, passwort);
+  await fb.updateProfile(user, { displayName: name });
+  if (konto.uid === user.uid) { konto.name = name; merken(); melden(); }
+  await bestaetigungSenden();
+}
+export const bestaetigungSenden = () => fb.sendEmailVerification(auth.currentUser, zurueck());
+export const passwortVergessen = email => fb.sendPasswordResetEmail(auth, email, zurueck());
 export const abmelden = () => fb.signOut(auth);
 
 // Felsen anderer verschwinden vom Gerät, wenn der Zugang endet oder man sich abmeldet
@@ -61,7 +72,17 @@ async function raeumeFremdes() {
 
 /* ---------- Zugang ---------- */
 const abgelehnt = e => e.code === 'permission-denied';
+// Wer sich mit Passwort registriert, muss erst zeigen, dass die Adresse ihm gehört. Google hat das schon geprüft.
+async function emailBestaetigt() {
+  const u = auth.currentUser;
+  if ((await u.getIdTokenResult()).claims.email_verified) return true;
+  await u.reload();
+  if (!u.emailVerified) return false;
+  await u.getIdToken(true);      // erst das neue Token zeigt der Datenbank die Bestätigung
+  return true;
+}
 async function pruefeZugang() {
+  if (!await emailBestaetigt()) { konto.admin = false; konto.status = 'unbestaetigt'; merken(); return; }
   let admin = false, status;
   try {
     const l = await fb.getDocs(fb.collection(fs, 'nutzer'));      // die Liste darf nur der Admin lesen

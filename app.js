@@ -463,7 +463,7 @@ addEventListener('appinstalled', () => { $('installieren').hidden = true; $('ins
 if (matchMedia('(display-mode: standalone)').matches) $('install-hilfe').textContent = 'Die App ist auf diesem Gerät installiert.';
 
 /* ---------- Konto ---------- */
-const TEXT = { pruefen: 'Dein Zugang wird geprüft …', wartet: 'Wartet auf Freigabe. Sobald der Admin dich freigibt, kannst du die App benutzen.',
+const TEXT = { pruefen: 'Dein Zugang wird geprüft …', unbestaetigt: 'Bitte bestätige zuerst deine E-Mail-Adresse. Öffne dazu den Link in der Mail, die wir dir geschickt haben (schau auch im Spam-Ordner nach), und komm dann hierher zurück.', wartet: 'Wartet auf Freigabe. Sobald der Admin dich freigibt, kannst du die App benutzen.',
   gesperrt: 'Dein Zugang wurde beendet. Deine eigenen Felsen bleiben auf diesem Gerät gespeichert.' };
 // Ohne Anmeldung und Freigabe gibt es nur Startseite und Konto. Der letzte Stand ist gemerkt und gilt auch offline.
 const gesperrt = () => kt.verfuegbar && !kt.dabei();
@@ -487,7 +487,7 @@ async function zeigeKonto() {
   const felsen = await db.alle(), z = kt.zaehle(felsen, await db.alleRouten()), warten = [z.offen && `${z.offen} Felsen`, z.routen && `${z.routen} ${z.routen === 1 ? 'Route' : 'Routen'}`].filter(Boolean).join(' und '), n = felsen.filter(f => !f.fremd).length;
   $('k-bestand').hidden = !n; $('k-bestand').textContent = `${n === 1 ? 'Ein Felsen ist' : n + ' Felsen sind'} auf diesem Gerät gespeichert und nach Anmeldung und Freigabe wieder da.`;
   $('k-karte').hidden = gesperrt(); $('k-jetzt').textContent = gesperrt() ? 'Erneut prüfen' : 'Jetzt abgleichen';
-  $('k-aus').hidden = da; $('k-an').hidden = !da; $('k-anmelden').disabled = !k.bereit;
+  $('k-aus').hidden = da; $('k-an').hidden = !da; $('k-anmelden').disabled = $('kf-ok').disabled = !k.bereit; $('k-mail').hidden = k.status !== 'unbestaetigt';
   $('k-wer').textContent = k.name + (k.admin ? ' (Admin)' : ''); $('k-email').textContent = k.email;
   $('k-status').textContent = TEXT[k.status] || (k.laeuft ? 'Abgleich läuft …' : (warten ? `Noch nicht hochgeladen: ${warten}. ` : 'Alles abgeglichen. ')
     + (k.zuletzt ? 'Zuletzt: ' + datum(k.zuletzt) : navigator.onLine ? '' : 'Gerade kein Netz.'));
@@ -510,6 +510,62 @@ async function zeigeKonto() {
 $('k-anmelden').onclick = () => kt.anmelden().catch(e => {
   if (!['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(e.code)) { console.error(e); melde(e.code === 'auth/popup-blocked' ? 'Der Browser hat das Anmeldefenster blockiert. Bitte Pop-ups erlauben.' : 'Die Anmeldung hat nicht geklappt. Ist Internet da?'); }
 });
+// Ein Formular für drei Aufgaben: anmelden, neu registrieren, Passwort vergessen
+const FORM = {
+  an: { titel: 'Mit E-Mail und Passwort', ok: 'Anmelden', wechsel: 'Neu registrieren' },
+  neu: { titel: 'Neu registrieren', ok: 'Registrieren', wechsel: 'Zurück zur Anmeldung' },
+  vergessen: { titel: 'Passwort vergessen', ok: 'Link zum Zurücksetzen senden', wechsel: 'Zurück zur Anmeldung' },
+};
+const FEHLER = {
+  'auth/invalid-credential': 'E-Mail-Adresse oder Passwort stimmt nicht. Wenn du dich sonst mit Google anmeldest, nimm bitte den Google-Knopf.',
+  'auth/email-already-in-use': 'Für diese E-Mail-Adresse gibt es schon ein Konto. Melde dich damit an, mit Google oder mit deinem Passwort.',
+  'auth/weak-password': 'Das Passwort ist zu einfach. Bitte nimm ein längeres.',
+  'auth/password-does-not-meet-requirements': 'Das Passwort ist zu einfach. Bitte nimm ein längeres.',
+  'auth/invalid-email': 'Diese E-Mail-Adresse ist ungültig.',
+  'auth/too-many-requests': 'Zu viele Versuche. Bitte warte ein paar Minuten.',
+  'auth/network-request-failed': 'Gerade kein Internet. Zum Anmelden wird es gebraucht.',
+  'auth/operation-not-allowed': 'Die Anmeldung mit Passwort ist noch nicht eingeschaltet.',
+  'auth/user-disabled': 'Dieses Konto ist gesperrt.',
+};
+FEHLER['auth/wrong-password'] = FEHLER['auth/user-not-found'] = FEHLER['auth/invalid-login-credentials'] = FEHLER['auth/invalid-credential'];
+const fehlerText = e => { console.warn('Anmeldung:', e.code || e); return FEHLER[e.code] || 'Das hat nicht geklappt. Bitte versuche es später noch einmal.'; };
+let formArt;
+function zeigeForm(art, meldung = '') {
+  formArt = art; const f = FORM[art], neu = art === 'neu', pw = $('kf-passwort');
+  $('kf-titel').textContent = f.titel; $('kf-ok').textContent = f.ok; $('kf-wechsel').textContent = f.wechsel;
+  $('kf-name-feld').hidden = !neu; $('kf-name').disabled = !neu;
+  $('kf-passwort-feld').hidden = pw.disabled = art === 'vergessen'; $('kf-vergessen').hidden = art !== 'an';
+  pw.autocomplete = neu ? 'new-password' : 'current-password'; pw.minLength = neu ? 8 : 0; pw.placeholder = neu ? 'Mindestens 8 Zeichen' : '';
+  formMeldung(meldung);
+}
+function formMeldung(text) { $('kf-meldung').textContent = text; $('kf-meldung').hidden = !text; }
+$('kf-wechsel').onclick = () => zeigeForm(formArt === 'an' ? 'neu' : 'an');
+$('kf-vergessen').onclick = () => zeigeForm('vergessen');
+$('k-form').onsubmit = async ev => {
+  ev.preventDefault();
+  const art = formArt, email = $('kf-email').value.trim(), pw = $('kf-passwort').value, name = $('kf-name').value.trim();
+  if (art === 'neu' && !name) return formMeldung('Bitte gib deinen Namen ein.');
+  $('kf-ok').disabled = true; formMeldung('');
+  try {
+    if (art === 'vergessen') {
+      await kt.passwortVergessen(email);
+      zeigeForm('an', 'Wenn es zu dieser Adresse ein Konto gibt, kommt gleich eine Mail mit einem Link. Schau auch im Spam-Ordner nach.');
+    } else {
+      await (art === 'neu' ? kt.registriere(name, email, pw) : kt.anmeldenMitPasswort(email, pw));
+      $('kf-passwort').value = ''; zeigeForm('an');
+    }
+  } catch (e) {
+    // Nach dem Anlegen des Kontos ist das Formular schon weg, dann meldet sich die App unten
+    if (kt.konto.uid) { melde(fehlerText(e)); $('kf-passwort').value = ''; zeigeForm('an'); } else formMeldung(fehlerText(e));
+  }
+  $('kf-ok').disabled = false;
+};
+$('k-mail').onclick = async () => {
+  $('k-mail').disabled = true;
+  try { await kt.bestaetigungSenden(); melde('Die Mail ist unterwegs.'); } catch (e) { melde(fehlerText(e)); }
+  $('k-mail').disabled = false;
+};
+zeigeForm('an');
 $('k-abmelden').onclick = async () => { if (await frage('Abmelden?', 'Ohne Anmeldung ist die App gesperrt, und zum Anmelden brauchst du Internet. Felsen anderer verschwinden von diesem Gerät, deine eigenen bleiben gespeichert.')) kt.abmelden(); };
 $('k-jetzt').onclick = () => navigator.onLine ? kt.abgleich() : melde('Gerade kein Netz. Die App gleicht später ab.');
 $('k-teilen').onclick = async () => {

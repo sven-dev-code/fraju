@@ -339,8 +339,8 @@ async function zeigeDetail(id) {
 /* ---------- Routen ---------- */
 const grad = r => r.grad || 'Grad offen';
 // Alle Routen des offenen Felsens. einzeln: liegt nicht im Felsen, sondern gehört einem anderen Ersteller
-const alleRouten = () => [...(offen.routen || []).map(route => ({ route, einzeln: false, darf: kt.darfAendern(offen), wer: offen.fremd ? offen.vonName : '' })),
-  ...weitere.map(route => ({ route, einzeln: true, darf: kt.darfRouteAendern(route), wer: route.von === kt.konto.uid ? '' : route.vonName }))].map((e, nr) => ({ ...e, nr }));
+const alleRouten = () => [...(offen.routen || []).map(route => ({ route, einzeln: false, darf: kt.darfAendern(offen), wer: offen.fremd ? offen.vonName : kt.konto.name })),
+  ...weitere.map(route => ({ route, einzeln: true, darf: kt.darfRouteAendern(route), wer: route.von === kt.konto.uid ? kt.konto.name : route.vonName }))].map((e, nr) => ({ ...e, nr }));
 function zeigeRouten() {
   const alle = alleRouten();
   zeichne($('d-routen'), $('d-bild'), alle.filter(e => gewaehlt === 'alle' || e.route.id === gewaehlt));
@@ -572,6 +572,38 @@ $('k-teilen').onclick = async () => {
   for (const f of await db.alle()) if (f.privat && !f.fremd) await db.aendern({ ...f, privat: false });
   zeigeKonto(); kt.abgleich();
 };
+/* ---------- Changelog (nur Admin) ---------- */
+const VERLAUF = {
+  'fels-neu': (e, f) => `hat ${f} angelegt`, 'fels-geaendert': (e, f) => `hat ${f} geändert`, 'fels-geloescht': (e, f) => `hat ${f} gelöscht`, 'fels-privat': (e, f) => `teilt ${f} nicht mehr`,
+  'route-neu': (e, f) => `hat Route „${e.name}“ an ${f} angelegt`, 'route-geaendert': (e, f) => `hat Route „${e.name}“ an ${f} geändert`, 'route-geloescht': (e, f) => `hat Route „${e.name}“ an ${f} gelöscht`,
+  'zugang-frei': e => `hat ${e.name} freigegeben`, 'zugang-gesperrt': e => `hat den Zugang von ${e.name} beendet`, 'zugang-entfernt': e => `hat ${e.name} entfernt`,
+  registriert: () => 'hat sich angemeldet und um Freigabe gebeten',
+};
+let vEintraege = [], vMehr = false;
+async function zeigeVerlauf(weiter = false) {
+  $('v-mehr').disabled = true; if (!weiter) { $('v-liste').replaceChildren(); $('v-mehr').hidden = true; $('v-meldung').textContent = 'Wird geladen …'; }
+  try {
+    const a = await kt.holeVerlauf(weiter); vEintraege = weiter ? [...vEintraege, ...a.eintraege] : a.eintraege; vMehr = a.mehr;
+    $('v-meldung').textContent = '';
+  } catch (e) {
+    console.warn('Changelog:', e.code || e); $('v-mehr').disabled = false;
+    $('v-meldung').textContent = e.code === 'permission-denied' ? 'Die Zugriffsregeln in Firebase kennen den Changelog noch nicht.' : 'Der Changelog konnte nicht geladen werden. Ist Internet da?';
+    return;
+  }
+  const ms = e => e.geaendert.toMillis(), k = kt.konto, ende = vMehr ? ms(vEintraege.at(-1)) : 0;
+  // Anmeldungen stehen in der Benutzerliste, neue Benutzer dürfen selbst noch nichts eintragen
+  const alle = [...vEintraege, ...k.benutzer.filter(b => b.seit?.toMillis?.() >= ende).map(b => ({ was: 'registriert', von: b.uid, vonName: b.name, geaendert: b.seit, zeit: b.seit.toMillis() }))].sort((a, b) => ms(b) - ms(a));
+  $('v-liste').replaceChildren(...alle.filter(e => VERLAUF[e.was]).map(e => {
+    const li = document.createElement('li'), b = document.createElement('b'), s = document.createElement('small');
+    const name = e.von === k.uid ? k.name : k.benutzer.find(x => x.uid === e.von)?.name || e.vonName;
+    b.textContent = name; s.textContent = [datum(e.zeit), e.detail].filter(Boolean).join(' · ');
+    const f = (e.fels ? `Felsen „${e.fels}“` : 'einem Felsen ohne Namen').replace(/^einem Felsen/, e.was.startsWith('route') ? 'einem Felsen' : 'einen Felsen');
+    li.append(b, ' ' + VERLAUF[e.was](e, f) + (e.wessen ? ` (von ${e.wessen})` : ''), s); return li;
+  }));
+  if (!alle.length) $('v-meldung').textContent = 'Noch keine Einträge. Ab jetzt wird jede Änderung hier festgehalten.';
+  $('v-mehr').hidden = !vMehr; $('v-mehr').disabled = false;
+}
+$('v-mehr').onclick = () => zeigeVerlauf(true);
 async function neueDaten() {
   await zeigePunkte();
   if (!$('liste').hidden) await zeigeListe();
@@ -601,11 +633,12 @@ async function zeigeSeite() {
   if (seite === 'liste') {
     await zeigeListe();
   }
+  if (seite === 'verlauf') { if (!kt.konto.admin) return location.replace('#/konto'); zeigeVerlauf(); }
   if (seite === 'teilen') zeigeTeilen();
   if (seite === 'karten') zeigeKarten();
   if (gesperrt() && !['', '#/konto'].includes(location.hash)) return zeigeSeite();   // Zugang endete beim Laden
   if (seite !== 'neu' && seite !== 'position') { gpsStopp(); entwurf = null; }
-  for (const [el, n] of [['formular', 'neu'], ['detail', 'fels'], ['route', 'route'], ['liste', 'liste'], ['karten', 'karten'], ['teilen', 'teilen'], ['konto', 'konto']]) {
+  for (const [el, n] of [['formular', 'neu'], ['detail', 'fels'], ['route', 'route'], ['liste', 'liste'], ['karten', 'karten'], ['teilen', 'teilen'], ['konto', 'konto'], ['verlauf', 'verlauf']]) {
     $(el).hidden = seite !== n; if (seite === n) $(el).scrollTop = 0;
   }
   if (seite === 'konto') { if (!kt.verfuegbar) return location.replace('#/'); kt.lade(); zeigeKonto(); }

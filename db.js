@@ -43,5 +43,5 @@ export const aendern = f => { f.stand = Math.max(Date.now(), (f.stand || 0) + 1)
 export const aendereRoute = r => speichereRoute({ ...r, stand: Math.max(Date.now(), (r.stand || 0) + 1) });
 export async function merkeLoeschung(f) {
   if (!f.hoch) return;
-  await merke('loeschen', [...(await gemerkt('loeschen') || []).filter(l => l.id !== f.id), { id: f.id, von: f.von }]);
+  await merke('loeschen', [...(await gemerkt('loeschen') || []).filter(l => l.id !== f.id), { id: f.id, von: f.von, zeit: Date.now() }]);
 }

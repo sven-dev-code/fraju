@@ -147,7 +147,7 @@
         <button class="knopf rand" id="kf-ok"></button>
         <div class="reihe"><button type="button" class="knopf" id="kf-wechsel"></button><button type="button" class="knopf" id="kf-vergessen">Passwort vergessen</button></div>
       </form>
-      <p class="klein">Bei der Anmeldung werden dein Name und deine E-Mail-Adresse bei Google Firebase gespeichert. Dein Passwort sieht niemand, auch nicht der Admin. Name und E-Mail-Adresse sieht der Admin, andere Benutzer sehen deinen Namen an Felsen, die du teilst. Der Admin kann deine Daten auf Wunsch löschen.</p>
+      <p class="klein">Bei der Anmeldung werden dein Name und deine E-Mail-Adresse bei Google Firebase gespeichert. Dein Passwort sieht niemand, auch nicht der Admin. Name und E-Mail-Adresse sieht der Admin, andere Benutzer sehen deinen Namen an Felsen, die du teilst. Der Admin sieht außerdem, wer wann Felsen und Routen angelegt, geändert oder gelöscht hat. Er kann deine Daten auf Wunsch löschen.</p>
     </div>
     <div id="k-an" class="stapel" hidden>
       <div><b id="k-wer"></b><p id="k-email" class="klein"></p></div>
@@ -157,8 +157,17 @@
       <p id="k-fehler" class="hinweis" hidden></p>
       <div id="k-privat" class="stapel" hidden><p id="k-privat-text"></p><button class="knopf voll" id="k-teilen">Alle teilen</button></div>
       <div class="reihe"><button class="knopf rand" id="k-jetzt">Jetzt abgleichen</button><button class="knopf rand" id="k-abmelden">Abmelden</button></div>
-      <div id="k-admin" class="stapel" hidden><h3>Benutzer</h3><p id="k-niemand">Noch hat sich niemand angemeldet. Schick anderen den Link oder den QR-Code unter „Teilen“.</p><ul id="k-benutzer"></ul></div>
+      <div id="k-admin" class="stapel" hidden><a class="knopf rand" id="k-verlauf" href="#/verlauf">Changelog</a><h3>Benutzer</h3><p id="k-niemand">Noch hat sich niemand angemeldet. Schick anderen den Link oder den QR-Code unter „Teilen“.</p><ul id="k-benutzer"></ul></div>
     </div>
+  </div>
+</section>
+
+<section id="verlauf" class="seite" hidden>
+  <header><button class="knopf hell zurueck">Zurück</button><h2>Changelog</h2></header>
+  <div class="inhalt">
+    <p id="v-meldung" role="status"></p>
+    <ul id="v-liste"></ul>
+    <button class="knopf rand" id="v-mehr" hidden>Ältere anzeigen</button>
   </div>
 </section>
 

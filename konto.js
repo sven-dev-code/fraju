@@ -106,9 +106,58 @@ async function pruefeZugang() {
   }
   merken();
 }
-export async function setzeStatus(uid, status) { await fb.updateDoc(fb.doc(fs, 'nutzer', uid), { status }); await nurBenutzer(); }
-export async function entferneBenutzer(uid) { await fb.deleteDoc(fb.doc(fs, 'nutzer', uid)); await nurBenutzer(); }
+const benutzerName = uid => konto.benutzer.find(b => b.uid === uid)?.name;
+export async function setzeStatus(uid, status) {
+  await mitVerlauf((b, ref) => b.update(ref, { status }), fb.doc(fs, 'nutzer', uid), [{ was: 'zugang-' + status, name: benutzerName(uid) }]); await nurBenutzer();
+}
+export async function entferneBenutzer(uid) {
+  await mitVerlauf((b, ref) => b.delete(ref), fb.doc(fs, 'nutzer', uid), [{ was: 'zugang-entfernt', name: benutzerName(uid) }]); await nurBenutzer();
+}
 async function nurBenutzer() { await pruefeZugang(); melden(); }
+
+/* ---------- Changelog ---------- */
+// Jede Änderung und ihr Eintrag gehen zusammen zum Server, damit keins ohne das andere ankommt. Lesen darf nur der Admin.
+// was: fels-neu, fels-geaendert, fels-geloescht, fels-privat, route-neu, route-geaendert, route-geloescht, zugang-frei, zugang-gesperrt, zugang-entfernt
+async function mitVerlauf(tun, ref, eintraege, zeit = Date.now()) {
+  const kurz = v => String(v || '').slice(0, 100), einzeln = b => { tun(b, ref); return b; };
+  const alles = einzeln(fb.writeBatch(fs));
+  for (const e of eintraege.slice(0, 50)) alles.set(fb.doc(fb.collection(fs, 'verlauf')), {
+    von: konto.uid, vonName: kurz(konto.name), was: e.was, name: kurz(e.name), fels: kurz(e.fels), wessen: kurz(e.wessen), detail: String(e.detail || '').slice(0, 300),
+    zeit: Math.min(zeit || Date.now(), Date.now()), geaendert: fb.serverTimestamp(),
+  });
+  try { await alles.commit(); } catch (e) {
+    if (!abgelehnt(e) || !eintraege.length) throw e;
+    // Kennen die Zugriffsregeln den Changelog noch nicht, geht die Änderung selbst trotzdem durch
+    await einzeln(fb.writeBatch(fs)).commit();
+  }
+}
+function vergleicheFelsen(alt, neu) {
+  const wessen = neu.von === konto.uid ? '' : neu.vonName, fels = neu.name, l = [], da = alt && !alt.geloescht;
+  if (!da) l.push({ was: 'fels-neu', fels, wessen });
+  else {
+    const d = [alt.name !== neu.name && `Name vorher: ${alt.name || 'ohne Namen'}`, alt.notiz !== neu.notiz && 'Notiz geändert', (alt.lat !== neu.lat || alt.lon !== neu.lon) && 'Position geändert'].filter(Boolean);
+    if (d.length) l.push({ was: 'fels-geaendert', fels, wessen, detail: d.join(', ') });
+  }
+  const vorher = new Map((da && lies(alt.routen) || []).map(r => [r.id, r]));
+  for (const r of lies(neu.routen) || []) {
+    const v = vorher.get(r.id); vorher.delete(r.id);
+    if (!v) l.push({ was: 'route-neu', name: r.name, fels, wessen });
+    else { const detail = vergleicheRoute(v, r); if (detail) l.push({ was: 'route-geaendert', name: r.name, fels, wessen, detail }); }
+  }
+  for (const r of vorher.values()) l.push({ was: 'route-geloescht', name: r.name, fels, wessen });
+  return l;
+}
+const vergleicheRoute = (a, n) => [a.name !== n.name && `Name vorher: ${a.name}`, a.grad !== n.grad && `Grad: ${a.grad || 'offen'} → ${n.grad || 'offen'}`,
+  (a.art !== n.art || JSON.stringify(a.zuege) !== JSON.stringify(n.zuege)) && 'Verlauf der Route geändert'].filter(Boolean).join(', ');
+let letzter;
+// Liefert die neuesten Einträge, mit weiter = true die nächsten älteren
+export async function holeVerlauf(weiter) {
+  const SEITE = 50;
+  await lade();
+  const l = (await fb.getDocs(fb.query(fb.collection(fs, 'verlauf'), fb.orderBy('geaendert', 'desc'), ...(weiter && letzter ? [fb.startAfter(letzter)] : []), fb.limit(SEITE)))).docs;
+  letzter = l.at(-1) || letzter;
+  return { eintraege: l.map(d => d.data()), mehr: l.length === SEITE };
+}
 
 /* ---------- Abgleich ---------- */
 let nochmal = false;
@@ -144,7 +193,9 @@ async function loescheOben() {
     if (l.von !== konto.uid && !konto.admin) continue;
     try {
       await fb.deleteDoc(fb.doc(fs, 'fotos', l.id));
-      await fb.updateDoc(fb.doc(fs, 'felsen', l.id), { geloescht: true, geloeschtVon: konto.uid, name: '', notiz: '', routen: '[]', lat: 0, lon: 0, geaendert: fb.serverTimestamp() });
+      const ref = fb.doc(fs, 'felsen', l.id), alt = (await fb.getDoc(ref)).data(), was = (await db.einer(l.id))?.privat ? 'fels-privat' : 'fels-geloescht';
+      await mitVerlauf((b, r) => b.update(r, { geloescht: true, geloeschtVon: konto.uid, name: '', notiz: '', routen: '[]', lat: 0, lon: 0, geaendert: fb.serverTimestamp() }), ref,
+        alt && !alt.geloescht ? [{ was, fels: alt.name, wessen: alt.von === konto.uid ? '' : alt.vonName }] : [], l.zeit);
     } catch (e) { if (!abgelehnt(e) && e.code !== 'not-found') throw e; }
     await db.merke('loeschen', (await db.gemerkt('loeschen') || []).filter(x => x.id !== l.id));
   }
@@ -159,10 +210,11 @@ async function ladeHoch() {
     if (!f.fremd && !f.fotoHoch)
       await fb.setDoc(fb.doc(fs, 'fotos', id), { von, bild: await bytes(await zumTeilen(f.foto)), vorschau: await bytes(f.vorschau) });
     const routen = JSON.stringify((f.routen || []).map(r => ({ ...r, zuege: runde(r.zuege) })));
-    await fb.setDoc(fb.doc(fs, 'felsen', id), {
+    const ref = fb.doc(fs, 'felsen', id), alt = (await fb.getDoc(ref)).data(), daten = {
       von, vonName, name: f.name, notiz: f.notiz, lat: f.lat, lon: f.lon, genau: f.genau ?? null, quelle: f.quelle, zeit: f.zeit,
       routen, geloescht: false, geaendert: fb.serverTimestamp(),
-    });
+    };
+    await mitVerlauf((b, r) => b.set(r, daten), ref, vergleicheFelsen(alt, daten), f.stand);
     const jetzt = await db.einer(id);       // kann inzwischen geändert oder gelöscht worden sein
     const neu = { von, vonName, hoch: f.stand, fotoHoch: true };
     if (jetzt) await db.speichern({ ...jetzt, ...neu, stand: jetzt.stand || f.stand });
@@ -177,8 +229,12 @@ async function ladeRoutenHoch() {
     if (r.geloescht && !r.hoch) { await db.loescheRoute(id); continue; }
     const ref = fb.doc(fs, 'routen', id);
     try {
-      await fb.setDoc(ref, { fels: r.fels, von: r.von, vonName: r.vonName, zeit: r.zeit, geloescht: !!r.geloescht, geaendert: fb.serverTimestamp(),
-        ...(r.geloescht ? { name: '', grad: '', art: r.art, zuege: '[]' } : { name: r.name, grad: r.grad, art: r.art, zuege: JSON.stringify(runde(r.zuege)) }) });
+      const daten = { fels: r.fels, von: r.von, vonName: r.vonName, zeit: r.zeit, geloescht: !!r.geloescht, geaendert: fb.serverTimestamp(),
+        ...(r.geloescht ? { name: '', grad: '', art: r.art, zuege: '[]' } : { name: r.name, grad: r.grad, art: r.art, zuege: JSON.stringify(runde(r.zuege)) }) };
+      const alt = (await fb.getDoc(ref)).data(), da = alt && !alt.geloescht, wo = { fels: (await db.einer(r.fels))?.name, wessen: r.von === konto.uid ? '' : r.vonName };
+      const detail = da && !r.geloescht ? vergleicheRoute({ ...alt, zuege: lies(alt.zuege) }, { ...daten, zuege: lies(daten.zuege) }) : '';
+      const eintraege = r.geloescht ? (da ? [{ was: 'route-geloescht', name: alt.name, ...wo }] : []) : !da ? [{ was: 'route-neu', name: r.name, ...wo }] : detail ? [{ was: 'route-geaendert', name: r.name, detail, ...wo }] : [];
+      await mitVerlauf((b, x) => b.set(x, daten), ref, eintraege, r.stand);
     } catch (e) {
       if (!abgelehnt(e)) throw e;
       // Abgelehnt wird auch, was der Admin inzwischen gelöscht hat. Dann verschwindet die Route hier ebenfalls.

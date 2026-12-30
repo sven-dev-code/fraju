@@ -415,6 +415,8 @@ if (matchMedia('(display-mode: standalone)').matches) $('install-hilfe').textCon
 
 /* ---------- Seiten (die Zurück-Taste von Android funktioniert dadurch) ---------- */
 async function zeigeSeite() {
+  // Ohne # startet die App auf der Startseite, #/ ist die Karte
+  $('startseite').hidden = location.hash !== '';
   const [, seite = '', id] = location.hash.split('/');
   if ((seite === 'neu' || seite === 'position') && !entwurf) return location.replace('#/');
   if (seite === 'position' && !karteBereit) return location.replace('#/neu');

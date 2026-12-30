@@ -7,7 +7,7 @@ import * as speicher from './kartenspeicher.js';
 import { REGIONEN } from './karten.js';
 import * as kt from './konto.js';
 import { verkleinere } from './bild.js';
-import { zeichne, zeichenflaeche, farbe, GRADE } from './routen.js';
+import { zeichne, zeichenflaeche, farbe, GRADE, ZOOM_MAX } from './routen.js';
 import { BAYERN, START, PFLICHT, FOTO_MAX, APP_NAME } from './config.js';
 
 const $ = id => document.getElementById(id);
@@ -432,18 +432,22 @@ function rNr() { const l = alleRouten(), i = l.findIndex(e => e.route.id === rEn
 function zeigeZeichnung() {
   const l = rEntwurf.art === 'linie', leer = !rZuege().length;
   $('r-linie').setAttribute('aria-pressed', l); $('r-punkte').setAttribute('aria-pressed', !l);
-  $('r-hilfe').textContent = l ? 'Fahre die Route mit dem Finger im Bild nach, vom Start bis zum Ausstieg.'
-    : 'Tippe die Griffe der Reihe nach an, vom Start bis zum Ausstieg. Die App verbindet sie. Punkte kannst du verschieben.';
-  zeichne($('r-flaeche'), $('r-bild'), [{ route: { art: rEntwurf.art, zuege: rZuege() }, nr: rNr() }]);
+  $('r-hilfe').textContent = l ? 'Fahre die Route mit dem Finger im Bild nach, vom Start bis zum Ausstieg. Mit zwei Fingern zoomst und verschiebst du das Bild.'
+    : 'Tippe die Griffe der Reihe nach an, vom Start bis zum Ausstieg. Die App verbindet sie. Punkte kannst du verschieben. Mit zwei Fingern zoomst und verschiebst du das Bild.';
+  zeichne($('r-flaeche'), $('r-bild'), [{ route: { art: rEntwurf.art, zuege: rZuege() }, nr: rNr() }], flaeche.sicht.k);
+  const k = flaeche.sicht.k;
+  $('z-minus').disabled = $('z-ganz').disabled = k === 1; $('z-plus').disabled = k >= ZOOM_MAX;
+  $('z-ganz').textContent = k === 1 ? 'Ganzes Bild' : `Ganzes Bild (${k.toFixed(1).replace('.', ',')}×)`;
   $('r-zurueck').disabled = $('r-leeren').disabled = leer;
   $('r-ok').disabled = !rZuege().some(z => z.length > 1);
 }
 async function zeigeRoutenSeite() {
   $('r-titel').textContent = rEntwurf.id ? 'Route bearbeiten' : 'Route hinzufügen';
   $('r-name').value = rEntwurf.name; $('r-name').placeholder = 'Route ' + (rNr() + 1); $('r-grad').value = rEntwurf.grad;
-  await zeigeFoto($('r-bild'), offen.foto); zeigeZeichnung();
+  await zeigeFoto($('r-bild'), offen.foto); flaeche.ganz();
 }
-zeichenflaeche($('r-flaeche'), () => rEntwurf, zeigeZeichnung);
+const flaeche = zeichenflaeche($('r-flaeche'), $('r-bild'), () => rEntwurf, zeigeZeichnung);
+$('z-plus').onclick = () => flaeche.zoome(flaeche.sicht.k * 1.5); $('z-minus').onclick = () => flaeche.zoome(flaeche.sicht.k / 1.5); $('z-ganz').onclick = () => flaeche.ganz();
 $('r-linie').onclick = () => { rEntwurf.art = 'linie'; zeigeZeichnung(); };
 $('r-punkte').onclick = () => { rEntwurf.art = 'punkte'; zeigeZeichnung(); };
 $('r-zurueck').onclick = () => { rEntwurf[rEntwurf.art].pop(); zeigeZeichnung(); };

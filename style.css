@@ -64,6 +64,8 @@ dialog { border:0; border-radius:14px; padding:20px; width:min(420px,calc(100vw 
 .inhalt .bild { position:relative; width:min(100%, 62dvh * var(--b,4) / var(--h,3)); aspect-ratio:var(--b,4) / var(--h,3); margin:0 auto; }
 .inhalt .bild img { width:100%; height:100%; max-height:none; border-radius:0; }
 .bild svg { position:absolute; inset:0; width:100%; height:100%; }
+#route .bild { overflow:hidden; } #r-bild, #r-flaeche { transform-origin:0 0; }
+#r-zoom { display:flex; gap:10px; } #r-zoom .knopf { flex:0 0 64px; font-size:1.3rem; line-height:1; } #r-zoom #z-ganz { flex:1; font-size:1rem; }
 #d-routen { pointer-events:none; }
 #r-flaeche { touch-action:none; cursor:crosshair; user-select:none; -webkit-user-select:none; }
 .wahl { display:flex; border:2px solid var(--wald); border-radius:10px; overflow:hidden; }

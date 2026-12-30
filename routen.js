@@ -20,8 +20,9 @@ function pfad(p) {
 }
 
 // Zeichnet Routen in ein SVG, das genau über dem Bild liegt. liste: [{ route, nr, aus }], nr ab 0, aus = ausgegraut und hinter den anderen
-export function zeichne(svg, bild, liste) {
-  const B = bild.naturalWidth || 1, H = bild.naturalHeight || 1, m = Math.max(B, H) / 100;
+// zoom: Im vergrößerten Bild bleiben Linien und Punkte auf dem Bildschirm gleich groß und verdecken weniger
+export function zeichne(svg, bild, liste, zoom = 1) {
+  const B = bild.naturalWidth || 1, H = bild.naturalHeight || 1, m = Math.max(B, H) / 100 / zoom;
   svg.setAttribute('viewBox', `0 0 ${B} ${H}`);
   svg.replaceChildren(...[...liste].sort((a, b) => !!b.aus - !!a.aus).map(({ route, nr, aus }) => {
     const g = el('g', { ...(aus && { opacity: .5 }), fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }), c = aus ? '#b9bfbb' : farbe(nr);
@@ -52,34 +53,86 @@ function glaette(p, tol) {
 }
 
 // Eingabe mit Finger, Stift oder Maus. hole() liefert { art, linie: Züge, punkte: Punkte }
-export function zeichenflaeche(svg, hole, geaendert) {
-  let zug = null, griff = -1, finger = null;
+// Ein Finger zeichnet, zwei Finger zoomen und verschieben. Am Computer zoomt das Mausrad, die rechte Maustaste verschiebt.
+export const ZOOM_MAX = 8;
+export function zeichenflaeche(svg, bild, hole, geaendert) {
+  let zug = null, griff = -1, neu = false, vorher = null, finger = null, weg = 0, letzter = null, zoomt = null;
+  const zeiger = new Map(), sicht = { k: 1, x: 0, y: 0 };
   const ort = e => { const r = svg.getBoundingClientRect(), k = v => Math.min(1, Math.max(0, v)); return [k((e.clientX - r.left) / r.width), k((e.clientY - r.top) / r.height)]; };
   const px = (a, b) => { const r = svg.getBoundingClientRect(); return Math.hypot((a[0] - b[0]) * r.width, (a[1] - b[1]) * r.height); };
+
+  // Setzt den Ausschnitt. Das Bild füllt den Rahmen immer ganz aus.
+  function setze(k, x, y) {
+    const r = svg.parentElement.getBoundingClientRect();
+    sicht.k = Math.min(ZOOM_MAX, Math.max(1, k));
+    sicht.x = Math.min(0, Math.max(r.width * (1 - sicht.k), x)); sicht.y = Math.min(0, Math.max(r.height * (1 - sicht.k), y));
+    for (const e of [bild, svg]) e.style.transform = sicht.k === 1 ? '' : `translate(${sicht.x}px,${sicht.y}px) scale(${sicht.k})`;
+    geaendert();
+  }
+  // Zoomt so, dass die Stelle unter (cx, cy) stehen bleibt. Ohne Angabe ist das die Mitte des Rahmens.
+  function zoome(k, cx, cy) {
+    const r = svg.parentElement.getBoundingClientRect(), mx = (cx ?? r.left + r.width / 2) - r.left, my = (cy ?? r.top + r.height / 2) - r.top;
+    const n = Math.min(ZOOM_MAX, Math.max(1, k)), f = n / sicht.k;
+    setze(n, mx - (mx - sicht.x) * f, my - (my - sicht.y) * f);
+  }
+  const paar = () => { const [a, b] = [...zeiger.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) }; };
+  // Der erste Finger hat schon gezeichnet, bevor der zweite dazukam: das war nicht gemeint
+  function verwerfe() {
+    const z = hole();
+    if (zug) z.linie.splice(z.linie.indexOf(zug), 1);
+    else if (griff >= 0) { if (neu) z.punkte.splice(griff, 1); else z.punkte[griff] = vorher; }
+    finger = zug = null; griff = -1;
+  }
   svg.addEventListener('pointerdown', e => {
-    if (finger !== null || e.button) return;
-    e.preventDefault(); finger = e.pointerId; svg.setPointerCapture(finger);
+    if (e.pointerType === 'mouse' && (e.button === 1 || e.button === 2)) {
+      if (finger !== null || zoomt) return;
+      e.preventDefault(); svg.setPointerCapture(e.pointerId); zoomt = { maus: e.pointerId, x: e.clientX - sicht.x, y: e.clientY - sicht.y }; return;
+    }
+    if (e.button || zoomt?.maus !== undefined) return;
+    e.preventDefault();
+    if (finger !== null && weg > 30) return;      // mitten im Strich: Handballen oder zweiter Finger zählt nicht
+    zeiger.set(e.pointerId, { x: e.clientX, y: e.clientY }); svg.setPointerCapture(e.pointerId);
+    if (zeiger.size === 2) { verwerfe(); const p = paar(); zoomt = { ...p, k: sicht.k, sx: sicht.x, sy: sicht.y }; geaendert(); return; }
+    if (zeiger.size > 2 || zoomt) return;
+    finger = e.pointerId; weg = 0; letzter = [e.clientX, e.clientY];
     const z = hole(), p = ort(e);
     if (z.art === 'linie') { zug = [p]; z.linie.push(zug); }
     else {
       griff = z.punkte.reduce((n, q, i) => px(p, q) < 20 && (n < 0 || px(p, q) < px(p, z.punkte[n])) ? i : n, -1);
-      if (griff < 0) griff = z.punkte.push(p) - 1;
+      neu = griff < 0; if (neu) griff = z.punkte.push(p) - 1; else vorher = z.punkte[griff];
     }
     geaendert();
   });
   svg.addEventListener('pointermove', e => {
+    if (zoomt?.maus === e.pointerId) return setze(sicht.k, e.clientX - zoomt.x, e.clientY - zoomt.y);
+    if (zeiger.has(e.pointerId)) zeiger.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (zoomt && zeiger.size === 2 && zoomt.d) {
+      const r = svg.parentElement.getBoundingClientRect(), p = paar(), k = Math.min(ZOOM_MAX, Math.max(1, zoomt.k * p.d / zoomt.d)), f = k / zoomt.k;
+      return setze(k, p.x - r.left - (zoomt.x - r.left - zoomt.sx) * f, p.y - r.top - (zoomt.y - r.top - zoomt.sy) * f);
+    }
     if (e.pointerId !== finger) return;
+    weg += Math.hypot(e.clientX - letzter[0], e.clientY - letzter[1]); letzter = [e.clientX, e.clientY];
     const p = ort(e);
     if (zug) { if (px(p, zug.at(-1)) < 3) return; zug.push(p); } else hole().punkte[griff] = p;
     geaendert();
   });
   const ende = e => {
+    if (zoomt?.maus === e.pointerId) { zoomt = null; return; }
+    zeiger.delete(e.pointerId);
+    // Nach dem Zoomen zeichnet der übrig gebliebene Finger nicht weiter
+    if (zoomt) { if (zeiger.size) zoomt.d = 0; else zoomt = null; return; }
     if (e.pointerId !== finger) return;
     if (zug) {
       const l = hole().linie, i = l.indexOf(zug);
-      if (zug.length < 2) l.splice(i, 1); else l[i] = glaette(zug, .003);
+      if (zug.length < 2) l.splice(i, 1); else l[i] = glaette(zug, .003 / sicht.k);
     }
     finger = zug = null; griff = -1; geaendert();
   };
   svg.addEventListener('pointerup', ende); svg.addEventListener('pointercancel', ende);
+  svg.addEventListener('contextmenu', e => e.preventDefault());
+  svg.addEventListener('wheel', e => {
+    if (e.deltaY > 0 && sicht.k === 1) return;      // ganz herausgezoomt: die Seite scrollt normal
+    e.preventDefault(); if (finger === null) zoome(sicht.k * Math.exp(-Math.max(-150, Math.min(150, e.deltaY * (e.deltaMode ? 30 : 1))) * .003), e.clientX, e.clientY);
+  }, { passive: false });
+  return { sicht, zoome, ganz: () => { zeiger.clear(); finger = zug = zoomt = null; griff = -1; setze(1, 0, 0); } };
 }
